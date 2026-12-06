@@ -73,41 +73,22 @@ It will infer the source-level and cluster-level parameters of the Beta Pictoris
 
 In the past, Mac OS users experienced issues while installing pymc due to different gcc compilers. So I do recommend to first install pymc in the new conda environment test it and proceed to install the rest of the packages. 
 
+**Gaia data releases (version 2.2.0)**
+The data release of the input file is given to `load_data`:
+```
+kal.load_data(file_data, release="dr4")   # or "dr3", or None (legacy)
+```
+- `release=None` keeps the previous behaviour: only the constant `zero_points` are subtracted (passing them to `Inference()` still works but is deprecated).
+- `release="dr3"` applies the Lindegren et al. (2021) parallax zero point (requires the `gaiadr3_zeropoint` package), the Cantat-Gaudin & Brandt (2021) bright-star proper-motion correction, and the Katz et al. (2023), Blomme et al. (2023) and Babusiaux et al. (2023) radial-velocity corrections. Required columns: `phot_g_mean_mag`, `nu_eff_used_in_astrometry`, `pseudocolour`, `ecl_lat`, `astrometric_params_solved`; for 6D also `grvs_mag` and `rv_template_teff`.
+- `release="dr4"` subtracts `tentative_parallax_bias`, handles hot-star radial velocities, and uses the Lindegren et al. (2026) angular covariance of parallax systematics. Required columns: `tentative_parallax_bias`, `phot_g_mean_mag`, `ecl_lat`; for 6D also `grvs_mag` and `rv_template_teff`.
+- Defaults can be changed with `release_args` (see `kalkayotl.Gaia.DEFAULT_ARGS`). The parameters used are written to `Release_recipe.json` in the output directory.
+
 **NOTE on PyMC error**
-If you get the following error:
+Earlier versions of this README asked users to edit PyMC's `transforms.py` to avoid the error
 ```
 IndexError: only integers, slices (`:`), ellipsis (`...`), numpy.newaxis (`None`) and integer or boolean arrays are valid indices
 ```
-at line 154 of the (your_installation_path_for_conda_environement_kalkayotl)/pymc/distributions/transforms.py file, then it means the PyMC team has not yet solved this issue. To fix it, open the mentioned file and do the following modifications.
-
-1. After the line ```from pytensor.tensor import TensorVariable``` (around line 22 in version 5.27) add the following line:
-```
-from pytensor.tensor.basic import tensor_copy
-``` 
-
-2. Identify the class "CholeskyCovPacked" (around line 139 in version 5.27) and do the following modifications:
-
-3. Replace line ```self.diag_idxs = pt.arange(1, n + 1).cumsum() - 1``` by ```self.diag_idxs = pt.arange(1, n.value + 1).cumsum() - 1``` (This simply evaluates n so that arange can work).
-
-4. Within the "backward" function, add the following line as the first line of the function ```x = tensor_copy(value)``` (This simply copies the variable "value" into variable "x").
-
-5. Within the same "backward" function replace line ```return pt.set_subtensor(value[..., self.diag_idxs], pt.exp(value[..., self.diag_idxs]))``` by the following two lines:
-    ```
-    x = pt.set_subtensor(x[...,self.diag_idxs], pt.exp(x[...,self.diag_idxs]))
-    return x
-    ```
-    (This do the same original operation on the copied variable "x" instead of the original one "value" and returns it).
-
-6. Within the "forward" function, add the following line as the first line of the function ```x = tensor_copy(value)``` (This simply copies the variable "value" into variable "x").
-
-7. Within the same "forward" function replace line ```return pt.set_subtensor(value[..., self.diag_idxs], pt.log(value[..., self.diag_idxs]))``` by the following two lines:
-    ```
-    x = pt.set_subtensor(x[..., self.diag_idxs], pt.log(x[..., self.diag_idxs]))
-        return x
-    ```
-    (This do the same original operation on the copied variable "x" instead of the original one "value" and returns it).
-
-8. Save the file and test the example.py code again. This should have solved the problem for PyMC version up to 5.27. If you continue to have problems, please, contact me.
+raised by `CholeskyCovPacked.backward`. Since version 2.2.0, Kalkayotl applies an equivalent fix automatically when it is imported, so no change to the PyMC installation is needed (tested with PyMC 5.28.5 and 6.4.0). Kalkayotl currently requires PyMC < 6 and ArviZ < 1.
 
 
 ## Running the code

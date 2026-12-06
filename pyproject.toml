@@ -1,10 +1,10 @@
 [build-system]
-requires = ["setuptools", "wheel","pymc","pytensor","arviz","numpy","pandas","scipy","matplotlib","h5py","astropy","dill"]
+requires = ["setuptools>=64", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "Kalkayotl"
-version = "2.1.4"
+version = "2.2.0"
 description = "This python code infers 1D, 3D, and 6D models of stellar systems based on Gaia data"
 readme = "README.md"
 license = {text = "GNU GPL 3"}
@@ -12,6 +12,21 @@ authors = [
     {name = "Javier Olivares", email = "jolivares@dia.uned.es"}
 ]
 requires-python = ">=3.11"
+dependencies = [
+    "numpy",
+    "scipy",
+    "pandas",
+    "matplotlib",
+    "h5py",
+    "dill",
+    "xarray",
+    "pymc<6",              # PyMC 6 requires ArviZ>=1.1, not yet supported
+    "arviz<1",             # ArviZ 1.x changed the InferenceData API
+    "gaiadr3_zeropoint",   # Gaia DR3 parallax zero point (Lindegren et al. 2021)
+]
+
+[project.optional-dependencies]
+samplers = ["numpyro", "blackjax"]
 
 [project.urls]
 Homepage = "https://github.com/olivares-j/Kalkayotl"

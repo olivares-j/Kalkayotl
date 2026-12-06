@@ -26,6 +26,37 @@ from pytensor import tensor as tt, function
 
 from kalkayotl.GGD import GeneralizedGamma
 
+#================= Workaround for a PyMC bug ===================================
+# CholeskyCovPacked.backward (and .forward) index its input with a symbolic tensor. When the
+# initial values (e.g. from ADVI) are numpy arrays keyed by the transformed name
+# (e.g. "chol_cholesky-cov-packed__"), this raises
+# "IndexError: only integers, slices ...". Reproduced in PyMC 5.28.5 and 6.4.0.
+# Converting the input to a tensor first is harmless when the bug is fixed.
+def _patch_cholesky_cov_packed():
+	from pymc.distributions import transforms as _transforms
+	cls = getattr(_transforms,"CholeskyCovPacked",None)
+	if cls is None or getattr(cls,"_kalkayotl_patched",False):
+		return
+	_backward = cls.backward
+	_forward  = cls.forward
+
+	def backward(self,value,*inputs):
+		if not isinstance(value,pytensor.graph.basic.Variable):
+			value = tt.as_tensor_variable(value)
+		return _backward(self,value,*inputs)
+
+	def forward(self,value,*inputs):
+		if not isinstance(value,pytensor.graph.basic.Variable):
+			value = tt.as_tensor_variable(value)
+		return _forward(self,value,*inputs)
+
+	cls.backward = backward
+	cls.forward  = forward
+	cls._kalkayotl_patched = True
+
+_patch_cholesky_cov_packed()
+#===============================================================================
+
 
 ################################## Model 1D ####################################
 class Model1D(Model):

@@ -19,6 +19,7 @@ This file is part of Kalkayotl.
 from __future__ import absolute_import, unicode_literals, print_function
 import os
 import sys
+import json
 import random
 import pymc as pm
 import numpy as np
@@ -30,8 +31,6 @@ import dill
 import scipy.stats as st
 from scipy.linalg import inv as inverse
 from string import ascii_uppercase
-from astropy.stats import circmean
-from astropy import units as u
 import pytensor.tensor as at
 from typing import cast
 import string
@@ -52,7 +51,8 @@ import matplotlib.ticker as ticker
 
 #------------ Local libraries ------------------------------------------
 from kalkayotl.Models import Model1D,Model3D6D,Model6D_linear,Model6D_age
-from kalkayotl.Functions import AngularSeparation,CovarianceParallax,CovariancePM,get_principal,my_mode
+from kalkayotl.Functions import AngularSeparation,get_principal,my_mode,circmean_deg
+from kalkayotl import Gaia
 # from kalkayotl.Evidence import Evidence1D
 from kalkayotl.Transformations import astrometry_and_rv_to_phase_space
 from kalkayotl.Transformations import Iden,pc2mas,mas2pc # 1D
@@ -72,7 +72,7 @@ class Inference:
 	"""
 	def __init__(self,dimension,
 				dir_out,
-				zero_points,
+				zero_points=None,
 				indep_measures=False,
 				reference_system="Galactic",
 				sampling_space="physical",
@@ -95,7 +95,9 @@ class Inference:
 		
 
 		assert dimension in [1,3,6], "Dimension must be 1, 3 or 6"
-		assert isinstance(zero_points,dict), "zero_points must be a dictionary"
+		if zero_points is not None:
+			assert isinstance(zero_points,dict), "zero_points must be a dictionary"
+			print("WARNING: zero_points in Inference() is deprecated. Pass them to load_data().")
 		assert reference_system in ["ICRS","Galactic"], "Unrecognized reference system!"
 		assert sampling_space in ["observed","physical"],"Unrecognized sampling space"
 
@@ -210,27 +212,72 @@ class Inference:
 
 
 	def load_data(self,file_data,
-		corr_func="Lindegren+2020",
+		release=None,
+		release_args=None,
+		zero_points=None,
+		corr_func=None,
 		sky_error_factor=1.e6,
 		*args,
 		**kwargs):
 		"""
-		This function reads the data.
+		This function reads the data and applies the Gaia data-release corrections.
 
 		Arguments:
 		file_data (string): The path to a CSV file.
 
-		corr_func (string): Type of angular correlation.
+		release (None, "dr3" or "dr4"): Gaia data release of the input data.
+			None keeps the legacy behaviour (only constant zero_points).
+			"dr3" and "dr4" apply the published recipes (see kalkayotl.Gaia).
+
+		release_args (dict): Overrides of the release defaults (see kalkayotl.Gaia.DEFAULT_ARGS).
+
+		zero_points (dict): Constant offsets per observable. Only with release=None.
+
+		corr_func (string): Angular correlation function. None uses the release default.
+
+		sky_error_factor (float): Factor multiplying the ra and dec uncertainties.
 
 		Other arguments are passed to pandas.read_csv function
 
 		"""
+		assert release in Gaia.RELEASES, "Error: release must be one of {0}".format(Gaia.RELEASES)
+
+		#------------ Zero points (also accepted from __init__, deprecated) -------
+		if zero_points is None:
+			zero_points = self.zero_points
+		elif self.zero_points is not None and zero_points != self.zero_points:
+			raise ValueError("Error: different zero_points given to Inference() and load_data().")
+		if release is not None and zero_points is not None and len(zero_points) > 0:
+			raise ValueError("Error: zero_points are only applied with release=None. "+
+				"The {0} recipes replace them.".format(release))
+		#--------------------------------------------------------------------------
+
+		#------------ Release parameters ------------------------------------------
+		if release is None and release_args is not None:
+			raise ValueError("Error: release_args need a release (dr3 or dr4).")
+		release_args = {} if release_args is None else dict(release_args)
+		if corr_func is not None:
+			release_args["corr_func"] = corr_func
+		rel_args = Gaia.resolve_args(release,release_args)
+		if release == "dr4" and rel_args["corr_func"] != "Lindegren+2026":
+			print("WARNING: using the {0} correlation function with DR4 data.".format(rel_args["corr_func"]))
+		#--------------------------------------------------------------------------
+
+		#------- Columns ----------------------------------------------------------
+		extra_req,extra_opt = Gaia.columns(release,self.D,self.indep_measures)
+		header = pn.read_csv(file_data,nrows=0,*args,**kwargs).columns
+		missing = [c for c in self.dim_observables + extra_req if c not in header]
+		if len(missing) > 0:
+			raise ValueError("Error: missing columns for release {0}: {1}".format(release,missing))
+		extra_opt = [c for c in extra_opt if c in header]
+		extra_cols = [c for c in extra_req + extra_opt if c not in self.dim_observables]
+		#--------------------------------------------------------------------------
 
 		#------- Reads the data ---------------------------------------------------
-		data  = pn.read_csv(file_data,usecols=self.dim_observables,*args,**kwargs) 
+		data  = pn.read_csv(file_data,usecols=self.dim_observables + extra_cols,*args,**kwargs) 
 
 		#---------- Order ----------------------------------
-		data  = data.reindex(columns=self.dim_observables)
+		data  = data.reindex(columns=self.dim_observables + extra_cols)
 
 		#------- ID as string ----------------------------
 		data[self.id_name] = data[self.id_name].astype('str')
@@ -263,18 +310,19 @@ class Inference:
 			data["dec_error"] *= sky_error_factor
 			#-------------------------------------------------
 
-		#---------- Zero-points --------------------
-		for key,val in self.zero_points.items():
-			if key in data.columns:
-				print("Subtracting zero-point value of {0:2.3f} to {1}.".format(val,key))
-				data[key] -= val
-		#-------------------------------------------
+		#---------- Release corrections and zero-points ----------
+		data,self.release_args,report = Gaia.apply_corrections(data,
+				release=release,
+				dimension=self.D,
+				zero_points=zero_points if release is None else None,
+				release_args=release_args)
+		self.release = release
+		#---------------------------------------------------------
 
 		#--------- Mean values -----------------------------
 		mean_observed = data[self.names_mu].mean()
 		if "ra" in self.names_mu:
-			mean_observed["ra"] = circmean(
-				np.array(data["ra"])*u.deg).to(u.deg).value
+			mean_observed["ra"] = circmean_deg(data["ra"])
 		self.mean_observed = mean_observed.values
 		#---------------------------------------------------
 
@@ -343,6 +391,11 @@ class Inference:
 		#------------------------------------------------------
 
 		#===================== Set correlations amongst stars ===========================
+		corr_func = self.release_args["corr_func"]
+		report["corr_func"] = corr_func
+		report["jitter_parallax_mas2"] = 0.0
+		report["jitter_pm_mas2yr2"] = 0.0
+		ida_plx = [i*self.D + self.idx_plx for i in range(self.n_sources)]
 		if not self.indep_measures :
 			print("Using {} spatial correlation function".format(corr_func))
 			#------ Obtain array of positions ------------
@@ -351,31 +404,39 @@ class Inference:
 			#------ Angular separations ----------
 			theta = AngularSeparation(positions)
 
-			#------ Covariance in parallax -----
-			cov_plx = CovarianceParallax(theta,case=corr_func)
+			#------ Covariances in parallax and PM ------
+			cov_plx,cov_pms = Gaia.covariances(theta,data,self.release_args,self.D)
 
 			#-------- Test positive definiteness ------------------------------------------------
-			try:
-				np.linalg.cholesky(cov_plx)
-			except np.linalg.LinAlgError as e:
-				sys.exit("Covariance matrix of parallax correlations is not positive definite!")
+			if release is None:
+				try:
+					np.linalg.cholesky(cov_plx)
+				except np.linalg.LinAlgError as e:
+					sys.exit("Covariance matrix of parallax correlations is not positive definite!")
+			else:
+				cov_plx,jitter = Gaia.make_positive_definite(cov_plx,
+								self.release_args["jitter_max"],name="Parallax covariance")
+				report["jitter_parallax_mas2"] = jitter
 			#------------------------------------------------------------------------------------
 
 			#------ Add parallax covariance -----------------------
-			ida_plx = [i*self.D + self.idx_plx for i in range(self.n_sources)]
 			sg_data[np.ix_(ida_plx,ida_plx)] += cov_plx
 			#------------------------------------------------------
 			
 			if self.D == 6:
 				#------ Covariance in PM ----------------------------
 				# Same for mu_alpha and mu_delta
-				cov_pms = CovariancePM(theta,case=corr_func)
 
 				#-------- Test positive definiteness ------------------------------------------------
-				try:
-					np.linalg.cholesky(cov_pms)
-				except np.linalg.LinAlgError as e:
-					sys.exit("Covariance matrix of proper motions correlations is not positive definite!")
+				if release is None:
+					try:
+						np.linalg.cholesky(cov_pms)
+					except np.linalg.LinAlgError as e:
+						sys.exit("Covariance matrix of proper motions correlations is not positive definite!")
+				else:
+					cov_pms,jitter = Gaia.make_positive_definite(cov_pms,
+								self.release_args["jitter_max"],name="Proper-motion covariance")
+					report["jitter_pm_mas2yr2"] = jitter
 				#------------------------------------------------------------------------------------
 
 				#------ Add PM covariances -----------------------
@@ -384,6 +445,20 @@ class Inference:
 
 				sg_data[np.ix_(ida_pma,ida_pma)] += cov_pms
 				sg_data[np.ix_(ida_pmd,ida_pmd)] += cov_pms
+
+		elif self.release_args.get("sigma_Z",0.0) > 0.0:
+			#------ Independent measures: the shared zero-point uncertainty can only enter the diagonal ---
+			print("WARNING: indep_measures=True: sigma_Z is added to each parallax variance "+
+				"and therefore averages down instead of acting as a common offset.")
+			sg_data[ida_plx,ida_plx] += self.release_args["sigma_Z"]**2
+
+		#----------- Provenance ---------------------------------------
+		report["release_args"] = self.release_args
+		report["indep_measures"] = self.indep_measures
+		report["n_sources"] = int(self.n_sources)
+		with open(self.dir_out+"/Release_recipe.json","w") as f:
+			json.dump(report,f,indent=2,default=str)
+		#--------------------------------------------------------------
 
 		#------------ Project into observed subspace -------------
 		idx_obs = np.where(np.isfinite(mu_data))[0]
@@ -1873,7 +1948,8 @@ class Inference:
 
 			#----------------- Merge --------------------
 			nc,ns,nd = kappa.shape
-			nc,ns,nv,nd = omega.shape
+			if self.velocity_model == "linear":
+				nc,ns,nv,nd = omega.shape
 
 			if chains is not None:
 				nc = len(chains)
@@ -2302,6 +2378,48 @@ class Inference:
 
 		pdf.close()
 
+	@staticmethod
+	def linear_velocity_field(T):
+		'''
+		Decomposes the samples of the linear velocity tensor T (v = v0 + T r,
+		T[i,j] = dv_i/dr_j, in m.s-1.pc-1) into three vectors:
+			kappa: expansion/contraction, the diagonal of T,
+			omega: rotation, half the curl of v (antisymmetric part of T),
+			gamma: shear, the symmetric off-diagonal part of T.
+		Arguments:
+			T (array of shape (n_samples,3,3)) samples of the tensor.
+		Returns:
+			dict of 1D arrays (one per sample) with the x,y,z components of
+			each vector, the mean expansion rate (trace/3), and the norms of
+			omega and gamma.
+		'''
+		T = np.asarray(T)
+		assert T.ndim == 3 and T.shape[1:] == (3,3), "Error: T must have shape (n_samples,3,3)"
+
+		kappa = np.column_stack([T[:,0,0],T[:,1,1],T[:,2,2]])
+		omega = np.column_stack([
+				0.5*(T[:,2,1]-T[:,1,2]),
+				0.5*(T[:,0,2]-T[:,2,0]),
+				0.5*(T[:,1,0]-T[:,0,1])])
+		gamma = np.column_stack([
+				0.5*(T[:,2,1]+T[:,1,2]),
+				0.5*(T[:,0,2]+T[:,2,0]),
+				0.5*(T[:,1,0]+T[:,0,1])])
+
+		unit = " [m.s-1.pc-1]"
+		scalars = {
+			"kappa": ("kappa",kappa.mean(axis=1)),
+			"omega": ("|omega|",np.linalg.norm(omega,axis=1)),
+			"gamma": ("|gamma|",np.linalg.norm(gamma,axis=1))}
+		field = {}
+		for name,vec in zip(["kappa","omega","gamma"],[kappa,omega,gamma]):
+			for i,c in enumerate(["x","y","z"]):
+				field["{0}_{1}{2}".format(name,c,unit)] = vec[:,i]
+			label,value = scalars[name]
+			field[label+unit] = value
+
+		return field
+
 	def _get_map(self,var_names):
 		#------------------------------------
 		labeller = az.labels.BaseLabeller()
@@ -2476,6 +2594,17 @@ class Inference:
 
 			lenn_csv = self.dir_out +"/Lindegren_velocity_statistics.csv"
 			df_Lenn.to_csv(path_or_buf=lenn_csv,index_label="Parameter")
+
+			#----------- Linear velocity field vectors ---------------------
+			field = self.linear_velocity_field(T)
+			df_field = az.summary(data=field,
+				stat_focus=stat_focus,
+				hdi_prob=hdi_prob,
+				kind="stats",
+				extend=True)
+			field_csv = self.dir_out +"/Linear_velocity_field_statistics.csv"
+			df_field.to_csv(path_or_buf=field_csv,index_label="Parameter")
+			#---------------------------------------------------------------
 
 		#-------------------------------------------------------------------
 

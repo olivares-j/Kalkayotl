@@ -100,8 +100,16 @@ hdi_prob = 0.95 # Equivalent to 2sigma
 sampling_space = "physical"
 #--------------------------------------------------------------------------------------------
 
+#--------- Gaia data release -----------------------
+# Data release of the input data: None (legacy), "dr3" or "dr4".
+# With "dr3" or "dr4" the published corrections are applied (see kalkayotl.Gaia)
+# and the zero_points below must not be given.
+release = None
+release_args = None  # e.g. {"hot_rv":"drop","inflation":{"parallax":1.0,"pm":1.0}}
+#----------------------------------------------------
+
 #--------- Zero point -----------------------
-# A dcictionary with zerpoints
+# A dictionary with zero points (only used with release = None)
 zero_points = {
 "ra":0.,
 "dec":0.,
@@ -245,7 +253,6 @@ os.makedirs(dir_out,exist_ok=True)
 #--------- Initialize the inference module -------
 kal = Inference(dimension=dimension,
 				dir_out=dir_out,
-				zero_points=zero_points,
 				indep_measures=indep_measures,
 				reference_system=reference_system,
 				sampling_space=sampling_space)
@@ -253,7 +260,10 @@ kal = Inference(dimension=dimension,
 
 #-------- Load the data set --------------------
 # It will use the Gaia column names by default.
-kal.load_data(file_data)
+kal.load_data(file_data,
+			release=release,
+			release_args=release_args,
+			zero_points=zero_points if release is None else None)
 #------------------------------------------------
 
 #------ Prepares the model ---------------------------
