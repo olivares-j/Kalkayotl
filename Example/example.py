@@ -104,7 +104,7 @@ sampling_space = "physical"
 # Data release of the input data: None (legacy), "dr3" or "dr4".
 # With "dr3" or "dr4" the published corrections are applied (see kalkayotl.Gaia)
 # and the zero_points below must not be given.
-release = None
+release = "dr3"
 release_args = None  # e.g. {"hot_rv":"drop","inflation":{"parallax":1.0,"pm":1.0}}
 #----------------------------------------------------
 
@@ -158,6 +158,8 @@ parametrization = "central"
 # but NOT "omega". If the linear field is wanted, then "kappa" and "omega" must be included
 # Note: use None in each parameter to infer its value. To keep it fixed, pass the desired value.
 #----------------------------------------------------------------------------------------------
+
+prior_type = "Gaussian_linear"
 #=======================================================================================================
 
 #========================= PRIORS ===========================================
@@ -234,16 +236,16 @@ priors = {
 							"eta":None,
 							"kappa":{"distribution":"StudentT","scl":0.5},
 							"omega":None,
-							"age":{"loc":0.0,"scl":1.0}, # Set here the age prior
+							"age":{"loc":20.0,"scl":10.0}, # Set here the age prior
 							},
 		"parametrization":"central"},
 }
 #======================= Inference and Analysis =====================================================
 
-prior = priors["Gaussian"]
+prior = priors[prior_type]
 
 #------ Output directories for each prior ------------------------
-dir_out = dir_base +  "{0}D_{1}".format(dimension,prior["type"])
+dir_out = dir_base +  "{0}D_{1}".format(dimension,prior_type)
 #-----------------------------------------------------------------
 
 #---------- Create prior directory -------------

@@ -77,7 +77,7 @@ DEFAULT_ARGS = {
 		"sigma_Z":0.0016,             # [mas] formal bias uncertainty, Lindegren+2026 Table 5
 		"bias_units":"mas",           # units of tentative_parallax_bias: "mas" or "uas"
 		"inflation":{"parallax":1.0,"pm":1.0},
-		"hot_rv":"drop",              # "drop", "inflate" or "keep"
+		"hot_rv":"drop",              # "drop", "inflate" or "keep" (all_source_rvs input only)
 		"sigma_hot":None,             # [km/s] extra RV error when hot_rv="inflate"
 		"pm_cov_scale":0.16,          # variance ratio DR4/DR3 of PM systematics (0.094-0.16)
 		"jitter_max":1e-6,            # [mas^2] largest diagonal term allowed
@@ -138,6 +138,7 @@ def columns(release,dimension,indep_measures=False):
 		if not indep_measures:
 			required += ["phot_g_mean_mag","ecl_lat"]
 		if dimension == 6:
+			# rv_template_teff is only in all_source_rvs: gaia_source holds valid RVs only
 			optional = ["grvs_mag","rv_template_teff"]
 	return required,optional
 
@@ -285,7 +286,8 @@ def babusiaux23_rv_error_factor(grvs):
 
 def dr4_hot_star_flag(grvs,teff):
 	'''
-	Blomme et al. 2026, Sect. 4.5: RVs flagged invalid when
+	Blomme et al. 2026, Sect. 4.5: RVs flagged invalid in all_source_rvs (and therefore
+	absent from gaia_source) when
 	grvs_mag <= 12 and rv_template_teff > 14500 K, or grvs_mag > 12 and rv_template_teff > 8500 K.
 	A missing grvs_mag uses the stricter 8500 K threshold.
 	Returns (hot, unknown) boolean arrays; unknown marks a missing rv_template_teff.
@@ -355,7 +357,8 @@ def apply_corrections(data,release,dimension,zero_points=None,release_args=None)
 
 	#=============== Proper motions and radial velocities =============
 	if dimension == 6:
-		has_rv_cols = all(c in data.columns for c in ["grvs_mag","rv_template_teff"])
+		has_grvs = "grvs_mag" in data.columns
+		has_teff = "rv_template_teff" in data.columns
 		has_rv = np.isfinite(data["radial_velocity"].to_numpy(dtype=float))
 
 		if release == "dr3" and args["pm_correction"]:
@@ -365,39 +368,51 @@ def apply_corrections(data,release,dimension,zero_points=None,release_args=None)
 			report["n_pm_corrected"] = int(np.sum((dpmra != 0.0) | (dpmdec != 0.0)))
 			print("Bright-star proper-motion correction applied to {0} sources.".format(report["n_pm_corrected"]))
 
-		if not has_rv_cols:
-			print("WARNING: grvs_mag and/or rv_template_teff missing: the {0} RV recipes are skipped.".format(release))
-			report["rv_recipes"] = "skipped (missing columns)"
+		if release == "dr3":
+			if not (has_grvs and has_teff):
+				print("WARNING: grvs_mag and/or rv_template_teff missing: the DR3 RV recipes are skipped. "+
+					"Both columns are in DR3 gaia_source.")
+				report["rv_recipes"] = "skipped (missing columns)"
 
-		elif release == "dr3" and args["rv_corrections"]:
-			grvs = data["grvs_mag"].to_numpy(dtype=float)
-			teff = data["rv_template_teff"].to_numpy(dtype=float)
-			katz,use_k   = katz23_rv_correction(grvs,teff)
-			blom,use_b   = blomme23_rv_correction(grvs,teff)
-			factor       = babusiaux23_rv_error_factor(grvs)
-			data["radial_velocity"]       -= katz + blom
-			data["radial_velocity_error"] *= factor
-			report["n_rv_katz23"]    = int(np.sum(use_k & has_rv))
-			report["n_rv_blomme23"]  = int(np.sum(use_b & has_rv))
-			report["n_rv_babusiaux23"] = int(np.sum(np.isfinite(grvs) & has_rv))
-			print("DR3 RV corrections: Katz+2023 {0}, Blomme+2023 {1}, Babusiaux+2023 {2} sources.".format(
-				report["n_rv_katz23"],report["n_rv_blomme23"],report["n_rv_babusiaux23"]))
+			elif args["rv_corrections"]:
+				grvs = data["grvs_mag"].to_numpy(dtype=float)
+				teff = data["rv_template_teff"].to_numpy(dtype=float)
+				katz,use_k   = katz23_rv_correction(grvs,teff)
+				blom,use_b   = blomme23_rv_correction(grvs,teff)
+				factor       = babusiaux23_rv_error_factor(grvs)
+				data["radial_velocity"]       -= katz + blom
+				data["radial_velocity_error"] *= factor
+				report["n_rv_katz23"]    = int(np.sum(use_k & has_rv))
+				report["n_rv_blomme23"]  = int(np.sum(use_b & has_rv))
+				report["n_rv_babusiaux23"] = int(np.sum(np.isfinite(grvs) & has_rv))
+				print("DR3 RV corrections: Katz+2023 {0}, Blomme+2023 {1}, Babusiaux+2023 {2} sources.".format(
+					report["n_rv_katz23"],report["n_rv_blomme23"],report["n_rv_babusiaux23"]))
 
 		elif release == "dr4":
-			hot,unknown = dr4_hot_star_flag(data["grvs_mag"],data["rv_template_teff"])
-			hot     = hot & has_rv
-			unknown = unknown & has_rv
-			report["n_rv_hot"] = int(hot.sum())
-			report["n_rv_teff_unknown"] = int(unknown.sum())
-			report["hot_rv"] = args["hot_rv"]
-			if hot.any():
-				if args["hot_rv"] == "drop":
-					data.loc[hot,["radial_velocity","radial_velocity_error"]] = np.nan
-				elif args["hot_rv"] == "inflate":
-					data.loc[hot,"radial_velocity_error"] = np.sqrt(
-						data.loc[hot,"radial_velocity_error"]**2 + args["sigma_hot"]**2)
-			print("DR4 hot-star RVs: {0} flagged ({1}), {2} without rv_template_teff.".format(
-				report["n_rv_hot"],args["hot_rv"],report["n_rv_teff_unknown"]))
+			if not has_teff:
+				#---- gaia_source input: the invalid (hot-star) RVs are already excluded ----
+				print("NOTE: no rv_template_teff column, so the RVs are taken to come from DR4 gaia_source, "+
+					"which holds only valid RVs: the hot-star filter is not needed. "+
+					"For RVs from all_source_rvs, add its rv_template_teff column (join on source_id).")
+				report["hot_rv"] = "not applicable (gaia_source: valid RVs only)"
+			else:
+				grvs = data["grvs_mag"] if has_grvs else np.full(len(data),np.nan)
+				hot,unknown = dr4_hot_star_flag(grvs,data["rv_template_teff"])
+				hot     = hot & has_rv
+				unknown = unknown & has_rv
+				report["n_rv_hot"] = int(hot.sum())
+				report["n_rv_teff_unknown"] = int(unknown.sum())
+				report["hot_rv"] = args["hot_rv"]
+				if not has_grvs:
+					print("WARNING: grvs_mag missing: the stricter 8500 K hot-star threshold is used for all RVs.")
+				if hot.any():
+					if args["hot_rv"] == "drop":
+						data.loc[hot,["radial_velocity","radial_velocity_error"]] = np.nan
+					elif args["hot_rv"] == "inflate":
+						data.loc[hot,"radial_velocity_error"] = np.sqrt(
+							data.loc[hot,"radial_velocity_error"]**2 + args["sigma_hot"]**2)
+				print("DR4 hot-star RVs (all_source_rvs): {0} invalid ({1}), {2} without rv_template_teff.".format(
+					report["n_rv_hot"],args["hot_rv"],report["n_rv_teff_unknown"]))
 	#==================================================================
 
 	#=============== Uncertainty inflation ============================

@@ -38,6 +38,7 @@ from typing import cast
 import string
 from scipy.special import gamma,logsumexp
 from copy import deepcopy
+from contextlib import redirect_stdout
 
 #---------------- Matplotlib -------------------------------------
 import matplotlib
@@ -55,6 +56,7 @@ import matplotlib.ticker as ticker
 from kalkayotl.Models import Model1D,Model3D6D,Model6D_linear,Model6D_age
 from kalkayotl.Functions import AngularSeparation,get_principal,my_mode,circmean_deg
 from kalkayotl import Gaia
+from kalkayotl import Configuration
 # from kalkayotl.Evidence import Evidence1D
 from kalkayotl.Transformations import astrometry_and_rv_to_phase_space
 from kalkayotl.Transformations import Iden,pc2mas,mas2pc # 1D
@@ -118,6 +120,25 @@ class Inference:
 		self.file_start       = self.dir_out+"/Initialization.pkl"
 		self.file_prior       = self.dir_out+"/Prior.nc"
 		self.file_vi_loss     = self.dir_out+"/Initialization.png"
+		self.file_config      = self.dir_out+"/"+Configuration.FILE_NAME
+
+		#------------- Run configuration (Run_configuration.json) ---------------
+		self.configuration = {
+			"created":Configuration.now(),
+			"versions":Configuration.versions(),
+			"init":{
+				"dimension":dimension,
+				"dir_out":dir_out,
+				"zero_points":zero_points,
+				"indep_measures":indep_measures,
+				"reference_system":reference_system,
+				"sampling_space":sampling_space,
+				"id_name":id_name,
+				"precision":precision,
+				"input_statistic":input_statistic,
+				"kwargs":kwargs},
+			}
+		#-------------------------------------------------------------------------
 
 		self.mas2deg  = 1.0/(60.*60.*1000.)
 
@@ -238,6 +259,7 @@ class Inference:
 		corr_func (string): Angular correlation function. None uses the release default.
 
 		sky_error_factor (float): Factor multiplying the ra and dec uncertainties.
+		(The arguments and the corrections applied are recorded in Run_configuration.json.)
 
 		Other arguments are passed to pandas.read_csv function
 
@@ -458,8 +480,20 @@ class Inference:
 		report["release_args"] = self.release_args
 		report["indep_measures"] = self.indep_measures
 		report["n_sources"] = int(self.n_sources)
-		with open(self.dir_out+"/Release_recipe.json","w") as f:
-			json.dump(report,f,indent=2,default=str)
+		self.configuration["load_data"] = {
+			"file_data":Configuration.describe_file(file_data)["path"],
+			"file_data_sha256":Configuration.file_checksum(file_data),
+			"release":release,
+			"release_args":release_args,
+			"zero_points":zero_points,
+			"corr_func":corr_func,
+			"sky_error_factor":sky_error_factor,
+			"args":list(args),
+			"kwargs":kwargs,
+			"recipe":report}
+		self.configuration.pop("setup",None)  # a new data set invalidates a previous setup
+		self.configuration.pop("run",None)
+		self._write_configuration()
 		#--------------------------------------------------------------
 
 		#------------ Project into observed subspace -------------
@@ -487,6 +521,56 @@ class Inference:
 
 
 	def setup(self,prior,
+				parameters,
+				hyper_parameters,
+				parametrization,
+				):
+		'''
+		Set-up the model with the corresponding dimensions and data.
+		The prior is recorded in Run_configuration.json in three forms:
+			requested: the arguments as given,
+			resolved:  the values used, after the defaults, the data-driven values
+			           and the contents of input files are filled in,
+			statements: the prior as printed (e.g. loc [X] ~ Normal(...)).
+		'''
+		requested = {"prior":prior,
+					"parameters":deepcopy(parameters),
+					"hyper_parameters":deepcopy(hyper_parameters),
+					"parametrization":parametrization}
+
+		#------ Files given as parameter values ------------
+		input_files = {}
+		for key,value in (parameters or {}).items():
+			if isinstance(value,str):
+				input_files[key] = Configuration.describe_file(value)
+		#---------------------------------------------------
+
+		tee = Configuration.Tee(sys.stdout)
+		with redirect_stdout(tee):
+			self._setup(prior,parameters,hyper_parameters,parametrization)
+
+		self.configuration["setup"] = {
+			"requested":requested,
+			"input_files":input_files,
+			"input_statistic":self.input_statistic,
+			"resolved":{
+				"prior":self.prior,
+				"parametrization":self.parametrization,
+				"velocity_model":self.velocity_model,
+				"parameters":self.parameters,
+				"hyper_parameters":self.hyper},
+			"input_files_sha256":{k:v["sha256"] for k,v in input_files.items()},
+			"statements":tee.lines()}
+		self.configuration.pop("run",None)
+		self._write_configuration()
+
+	def _write_configuration(self):
+		'''Writes Run_configuration.json in dir_out.'''
+		self.configuration["updated"] = Configuration.now()
+		with open(self.file_config,"w") as f:
+			json.dump(Configuration.jsonable(self.configuration),f,indent=2)
+
+	def _setup(self,prior,
 				parameters,
 				hyper_parameters,
 				parametrization,
@@ -1142,13 +1226,46 @@ class Inference:
 		progressbar=True,
 		nuts_sampler="numpyro",
 		nuts_sampler_kwargs=None,
-		random_seed=None):
+		random_seed=None,
+		on_mismatch="error"):
 		"""
 		Performs the MCMC run.
 		Arguments:
 		sample_iters (integer):    Number of MCMC iterations.
 		tuning_iters (integer):    Number of burning iterations.
+		on_mismatch (string):      What to do when existing Chains.nc, Prior.nc or
+		                           Initialization.pkl were made with a different
+		                           configuration (Run_configuration.json): "error" (default),
+		                           "warn" (reuse them) or "ignore" (no check).
 		"""
+		#------------- Record the run settings ----------------------------
+		assert "setup" in self.configuration, "Error: call setup() before run()"
+		run_args = {k:v for k,v in locals().items() if k not in ["self"]}
+		previous_run = None
+		self.configuration.pop("mismatch",None)
+		if os.path.exists(self.file_chains):
+			stored = Configuration.read_netcdf(self.file_chains)
+			diff = Configuration.check(stored,self.configuration,"Chains.nc",on_mismatch)
+			if len(diff) > 0:
+				# Reused anyway (on_mismatch="warn"): keep a record in the JSON
+				self.configuration["mismatch"] = {"Chains.nc":diff}
+			if stored is not None:
+				previous_run = json.loads(stored).get("run")
+		self.configuration["run"] = run_args
+		self._write_configuration()
+		if previous_run is not None:
+			diff = Configuration.differences(
+					Configuration.jsonable(previous_run),
+					Configuration.jsonable(run_args))
+			diff = [d for d in diff if d != "on_mismatch"]
+			if len(diff) > 0:
+				print("NOTE: the existing Chains.nc is reused; it was sampled with different "+
+					"run settings ({0}), which are kept in its own copy of the configuration.".format(", ".join(diff)))
+				self.configuration["run"] = previous_run
+				self.configuration["run"]["on_mismatch"] = on_mismatch
+				self._write_configuration()
+		config_text = Configuration.dumps(self.configuration)
+		#------------------------------------------------------------------
 
 		#------- Step_size ----------
 		if step_size is None:
@@ -1183,6 +1300,8 @@ class Inference:
 			else:
 				with open(self.file_start, 'rb') as in_strm:
 					vi = dill.load(in_strm)
+				Configuration.check(getattr(vi,"kalkayotl_configuration",None),
+					self.configuration,"Initialization.pkl",on_mismatch)
 			#============================================================================
 
 			#================== Callbacks =========================	
@@ -1214,6 +1333,7 @@ class Inference:
 			approx = vi.approx
 
 			# Save initialization to disk so future runs can reuse it.
+			vi.kalkayotl_configuration = config_text
 			with open(self.file_start, "wb") as out_file:
 				dill.dump(vi, out_file)
 			#===========================================================
@@ -1341,11 +1461,19 @@ class Inference:
 
 			#--------- Save with arviz ------------
 			print("Saving posterior samples ...")
+			trace.attrs[Configuration.ATTRIBUTE] = config_text
 			trace.to_netcdf(self.file_chains)
 			#-------------------------------------
 			del trace
 			#================================================================================
 		
+		if prior_predictive and os.path.exists(self.file_prior):
+			diff = Configuration.check(Configuration.read_netcdf(self.file_prior),
+				self.configuration,"Prior.nc",on_mismatch)
+			if len(diff) > 0:
+				self.configuration.setdefault("mismatch",{})["Prior.nc"] = diff
+				self._write_configuration()
+
 		if prior_predictive and not os.path.exists(self.file_prior):
 			#-------- Prior predictive -------------------
 			print("Sampling prior predictive ...")
@@ -1353,6 +1481,7 @@ class Inference:
 						draws=prior_iters,
 						model=self.Model)
 			print("Saving prior predictive ...")
+			prior_pred.attrs[Configuration.ATTRIBUTE] = config_text
 			prior_pred.to_netcdf(self.file_prior)
 			#---------------------------------------------
 
@@ -1388,6 +1517,16 @@ class Inference:
 			# print("-----------------------------------------------------------------")
 		except ValueError:
 			sys.exit("ERROR at loading {0}".format(file_chains))
+		#------------------------------------------------------------------------
+
+		#----------- Check and restore the run configuration --------------------
+		stored = posterior.attrs.get(Configuration.ATTRIBUTE)
+		if "setup" in self.configuration:
+			diff = Configuration.check(stored,self.configuration,file_chains,on_mismatch="warn")
+			if stored is not None and len(diff) == 0 and "run" not in self.configuration:
+				# Analysis-only session: recover the sampler settings of these chains
+				self.configuration["run"] = json.loads(stored).get("run")
+				self._write_configuration()
 		#------------------------------------------------------------------------
 
 		#----------- Load prior -------------------------------------------------
@@ -2704,7 +2843,7 @@ class Inference:
 		#------ Open h5 file -------------------
 		file_h5 = self.dir_out + "/Samples.h5"
 
-		sources_trace = self.ds_posterior[self.source_variables].to_array()
+		sources_trace = self.ds_posterior[self.source_variables].to_dataarray()
 
 		with h5py.File(file_h5,'w') as hf:
 			grp_glb = hf.create_group("Cluster")

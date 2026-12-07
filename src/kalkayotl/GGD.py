@@ -17,13 +17,9 @@ from pymc.distributions.shape_utils import rv_size_is_none
 class GeneralizedGammaRV(RandomVariable):
 	name: str = "GeneralizedGamma"
 
-	# Provide the minimum number of (output) dimensions for this RV
-	# Scalars this is a 1D distribution
-	ndim_supp: int = 0
-
-	# Provide the number of (input) dimensions for each parameter of the RV
-	# location [0], scale [0], d [0], p [0]
-	ndims_params: List[int] = [0, 0, 0, 0]
+	# Core signature: four scalar parameters (loc, scale, d, p) -> scalar draw.
+	# Replaces the deprecated ndim_supp = 0 and ndims_params = [0, 0, 0, 0].
+	signature: str = "(),(),(),()->()"
 
 	# The NumPy/PyTensor dtype for this RV (e.g. `"int32"`, `"int64"`).
 	# The standard in the library is `"int64"` for discrete variables

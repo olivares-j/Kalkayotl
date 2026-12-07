@@ -81,7 +81,17 @@ kal.load_data(file_data, release="dr4")   # or "dr3", or None (legacy)
 - `release=None` keeps the previous behaviour: only the constant `zero_points` are subtracted (passing them to `Inference()` still works but is deprecated).
 - `release="dr3"` applies the Lindegren et al. (2021) parallax zero point (requires the `gaiadr3_zeropoint` package), the Cantat-Gaudin & Brandt (2021) bright-star proper-motion correction, and the Katz et al. (2023), Blomme et al. (2023) and Babusiaux et al. (2023) radial-velocity corrections. Required columns: `phot_g_mean_mag`, `nu_eff_used_in_astrometry`, `pseudocolour`, `ecl_lat`, `astrometric_params_solved`; for 6D also `grvs_mag` and `rv_template_teff`.
 - `release="dr4"` subtracts `tentative_parallax_bias`, handles hot-star radial velocities, and uses the Lindegren et al. (2026) angular covariance of parallax systematics. Required columns: `tentative_parallax_bias`, `phot_g_mean_mag`, `ecl_lat`; for 6D also `grvs_mag` and `rv_template_teff`.
-- Defaults can be changed with `release_args` (see `kalkayotl.Gaia.DEFAULT_ARGS`). The parameters used are written to `Release_recipe.json` in the output directory.
+- Defaults can be changed with `release_args` (see `kalkayotl.Gaia.DEFAULT_ARGS`). The parameters used are recorded in `Run_configuration.json` (see below).
+
+**Run configuration (version 3.0.0)**
+Every run writes `Run_configuration.json` in the output directory. It records, in readable form:
+- `versions`: Kalkayotl (with its git commit when run from a clone), PyMC, PyTensor, ArviZ and the main dependencies.
+- `init`: the arguments of `Inference`.
+- `load_data`: the data file (path and SHA-256 checksum), the release, its arguments and the corrections applied (`recipe`).
+- `setup`: the prior as `requested` (the arguments as given), as `resolved` (the values used, after the defaults, the data-driven location and the contents of input files are filled in), with the checksums of any input files and the `statements` printed by `setup` (e.g. `loc [X] ~ Normal(loc=-551.5,scale=20.0) [pc]`).
+- `run`: the sampler settings.
+
+A copy is stored in `Chains.nc`, `Prior.nc` and `Initialization.pkl`. When `run()` finds these files it compares their configuration with the current one and stops with an error if the data, the corrections or the prior differ. Delete the files (or use a new `dir_out`) to redo them, or pass `run(..., on_mismatch="warn")` to reuse them anyway; the differences are then listed under `mismatch` in the JSON. Outputs from older versions have no stored configuration and are reused with a warning. When only the analysis is redone (`load_data`, `setup`, `load_trace`), the sampler settings are recovered from `Chains.nc`.
 
 **PyMC 6 and ArviZ 1 (version 3.0.0)**
 Since version 3.0.0 Kalkayotl requires PyMC >= 6.4 and ArviZ >= 1.3; use version 2.2 for PyMC 5 and ArviZ 0.x. The output files keep their names and formats: the chains, prior and observed data are netCDF files written by xarray's DataTree (read them with `xarray.open_datatree` or `arviz.from_netcdf`), and the statistics CSV files keep the ArviZ 0.x columns (`mean, sd, hdi_2.5%, hdi_97.5%, mcse_mean, mcse_sd, ess_bulk, ess_tail, r_hat`), unrounded. The trace and prior-check plots now use ArviZ's `plot_trace_dist` and `plot_prior_posterior`, so their look changes, and `plot_chains` ignores the arguments `lines`, `legend`, `plot_kwargs`, `hist_kwargs` and `trace_kwargs`, which have no ArviZ 1 equivalent.
