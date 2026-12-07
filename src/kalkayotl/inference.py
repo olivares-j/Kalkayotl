@@ -22,9 +22,11 @@ import sys
 import json
 import random
 import pymc as pm
+from pymc.variational import callbacks as pm_callbacks
 import numpy as np
 import pandas as pn
 import xarray
+import warnings
 import arviz as az
 import h5py
 import dill
@@ -386,8 +388,8 @@ class Inference:
 			iterables=[[0],[0],self.ID,self.names_mu],
 			names=['chain', 'draw','source_id','observable']))
 		xdata = xarray.Dataset.from_dataframe(df)
-		observed = az.InferenceData(observed_data=xdata)
-		az.to_netcdf(observed,self.file_obs)
+		observed = xarray.DataTree.from_dict({"observed_data":xdata})
+		observed.to_netcdf(self.file_obs)
 		#------------------------------------------------------
 
 		#===================== Set correlations amongst stars ===========================
@@ -1184,14 +1186,14 @@ class Inference:
 			#============================================================================
 
 			#================== Callbacks =========================	
-			cnv_abs = pm.callbacks.CheckParametersConvergence(
+			cnv_abs = pm_callbacks.CheckParametersConvergence(
 					tolerance=init_absolute_tol,
 					diff="absolute",ord=None)
-			cnv_rel = pm.callbacks.CheckParametersConvergence(
+			cnv_rel = pm_callbacks.CheckParametersConvergence(
 					tolerance=init_relative_tol,
 					diff="relative",ord=None)
 			if init_tracker:
-				tracker = pm.callbacks.Tracker(
+				tracker = pm_callbacks.Tracker(
 						mean=vi.approx.mean.eval,
 						std=vi.approx.std.eval)
 
@@ -1264,7 +1266,9 @@ class Inference:
 						random_seed=None,
 						return_inferencedata=True)
 					traces.append(tr)
-				trace = az.concat(traces,dim="chain")
+				trace = xarray.DataTree.from_dict({"posterior":
+						xarray.concat([tr["posterior"].to_dataset().assign_coords(chain=[c])
+							for c,tr in enumerate(traces)],dim="chain")})
 
 			elif nuts_sampler == "numpyro":
 				#---------- Posterior sampling using default sampler backend (e.g., numpyro) -----------
@@ -1292,10 +1296,12 @@ class Inference:
 							initial_diag=sd_point**2, 
 							initial_weight=10)
 
+				# PyMC sets the initial step size to step_scale/n**(1/4)
 				step = pm.NUTS(
 						potential=potential,
 						model=self.Model,
-						target_accept=target_accept
+						target_accept=target_accept,
+						step_scale=step_size*len(mu_point)**0.25
 						)
 				#----------------------------------------------------------------------------
 
@@ -1313,7 +1319,6 @@ class Inference:
 					progressbar=progressbar,
 					discard_tuned_samples=True,
 					return_inferencedata=True,
-					nuts_sampler_kwargs={"step_size":step_size},
 					model=self.Model
 					)
 				#--------------------------------
@@ -1336,7 +1341,7 @@ class Inference:
 
 			#--------- Save with arviz ------------
 			print("Saving posterior samples ...")
-			az.to_netcdf(trace,self.file_chains)
+			trace.to_netcdf(self.file_chains)
 			#-------------------------------------
 			del trace
 			#================================================================================
@@ -1345,10 +1350,10 @@ class Inference:
 			#-------- Prior predictive -------------------
 			print("Sampling prior predictive ...")
 			prior_pred = pm.sample_prior_predictive(
-						samples=prior_iters,
+						draws=prior_iters,
 						model=self.Model)
 			print("Saving prior predictive ...")
-			az.to_netcdf(prior_pred,self.file_prior)
+			prior_pred.to_netcdf(self.file_prior)
 			#---------------------------------------------
 
 		print("Sampling done!")
@@ -1393,16 +1398,18 @@ class Inference:
 			self.ds_prior = None
 		
 		if prior is not None:
-			posterior.extend(prior)
-			self.ds_prior = posterior.prior
+			for group in prior.children:
+				if group not in posterior.children:
+					posterior[group] = prior[group]
+			self.ds_prior = posterior["prior"].to_dataset()
 		#-------------------------------------------------------------------------
 
 		self.trace = posterior
 
 		#---------Load posterior ---------------------------------------------------
 		try:
-			self.ds_posterior = self.trace.posterior
-		except ValueError:
+			self.ds_posterior = self.trace["posterior"].to_dataset()
+		except (ValueError,KeyError):
 			sys.exit("There is no posterior in trace")
 		#------------------------------------------------------------------------
 
@@ -1534,6 +1541,54 @@ class Inference:
 		# for i,val in enumerate(self.trace.sample_stats["step_size"].mean(dim="draw")):
 		# 	print("Chain {0}: {1:3.8f}".format(i,val))
 
+	def _trace_units(self,var_name,label):
+		"""Units of a trace panel, from its variable name and coordinate label."""
+		if var_name.split("::")[-1] in ["kappa","omega","T"]:
+			return "$km\\,s^{-1}\\, pc^{-1}$"
+		if self.sampling_space != "physical":
+			return "mas"
+		if label in ["X","Y","Z"]:
+			return "$pc$"
+		if label in ["U","V","W"]:
+			return "$km\\,s^{-1}$"
+		return None
+
+	def _plot_trace_page(self,pdf,var_names,title,coords=None,figsize=None,
+		divergences=True,combined=False,compact=False,labeller=None,units=None,
+		fontsize_title=16):
+		"""Draw one page of trace plots with ArviZ >= 1.3 and add it to pdf."""
+		pc_kwargs = {} if figsize is None else {"figure_kwargs":{"figsize":figsize}}
+		visuals = None if divergences else {"divergence":False}
+		pc = az.plot_trace_dist(self.ds_posterior,
+				var_names=var_names,
+				coords=coords,
+				compact=compact,
+				combined=combined,
+				labeller=labeller,
+				visuals=visuals,
+				backend="matplotlib",
+				**pc_kwargs)
+
+		for var_name in var_names:
+			if var_name not in pc.viz["plot"]:
+				continue
+			axes = pc.viz["plot"][var_name]
+			dist  = np.atleast_1d(axes.sel(column="dist").values).ravel()
+			trace = np.atleast_1d(axes.sel(column="trace").values).ravel()
+			for ax_d,ax_t in zip(dist,trace):
+				#--- The parameter label and its units go on the trace's y axis ---
+				label = ax_t.get_ylabel()
+				unit  = units if units is not None else self._trace_units(var_name,label.split("\n")[-1].split(", ")[-1])
+				if unit is not None:
+					ax_t.set_ylabel("{0} [{1}]".format(label,unit) if label else unit)
+				ax_d.set_xlabel("")
+			trace[-1].set_xlabel("Iteration")
+
+		fig = pc.viz["figure"].item()
+		fig.suptitle(title,fontsize=fontsize_title)
+		pdf.savefig(fig,bbox_inches='tight')
+		plt.close(fig)
+
 	def plot_chains(self,
 		file_plots=None,
 		IDs=None,
@@ -1548,15 +1603,26 @@ class Inference:
 		trace_kwargs=None,
 		fontsize_title=16):
 		"""
-		This function plots the trace. Parameters are the same as in pymc3
+		This function plots the traces with ArviZ's plot_trace_dist.
+		Arguments:
+			divergences: mark the divergences (any value but False or None).
+			figsize, combined, compact: as in ArviZ.
+			lines, legend, plot_kwargs, hist_kwargs, trace_kwargs: kept for compatibility
+			with ArviZ 0.x scripts; ArviZ >= 1 has no equivalent, so they are ignored.
 		"""
 		if IDs is None and len(self.cluster_variables) == 0:
 			return
 
+		ignored = {"lines":lines,"legend":legend,"plot_kwargs":plot_kwargs,
+					"hist_kwargs":hist_kwargs,"trace_kwargs":trace_kwargs}
+		ignored = [k for k,v in ignored.items() if v not in [None,False]]
+		if len(ignored) > 0:
+			warnings.warn("plot_chains ignores {0} with ArviZ >= 1".format(ignored))
+
 		print("Plotting traces ...")
 
 		file_plots = self.dir_out+"/Traces.pdf" if (file_plots is None) else file_plots
-
+		show_div = divergences not in [False,None]
 
 		pdf = PdfPages(filename=file_plots)
 
@@ -1566,74 +1632,28 @@ class Inference:
 				id_in_IDs = np.isin(self.ID,ID)
 				if not np.any(id_in_IDs) :
 					sys.exit("{0} {1} is not valid. Use strings".format(self.id_name,ID))
-				idx = np.where(id_in_IDs)[0]
-				coords = {"source_id":ID}
-				plt.figure(0)
-				axes = az.plot_trace(self.ds_posterior,
-						var_names=self.source_variables,
-						coords=coords,
-						figsize=figsize,
-						lines=lines, 
-						combined=combined,
-						compact=compact,
-						plot_kwargs=plot_kwargs, 
-						hist_kwargs=hist_kwargs, 
-						trace_kwargs=trace_kwargs)
-
-				for ax in axes:
-
-					# --- Set units in parameters ------------------------------
-					if self.transformation == "pc":
-						ax[0].set_xlabel("pc")
-					else:
-						ax[0].set_xlabel("mas")
-					#-----------------------------------------------------------
-
-					ax[1].set_xlabel("Iterations")
-					ax[0].set_title(None)
-					ax[1].set_title(None)
-				plt.gcf().suptitle(self.id_name +" "+ID,fontsize=fontsize_title)
-
-					
-				#-------------- Save fig --------------------------
-				pdf.savefig(bbox_inches='tight')
-				plt.close(0)
-
-		for var_name in self.trace_variables:
-			axes = az.plot_trace(self.ds_posterior,
-					var_names=var_name,
+				self._plot_trace_page(pdf,
+					var_names=self.source_variables,
+					title=self.id_name +" "+ID,
+					coords={"source_id":[ID]},
 					figsize=figsize,
-					lines=lines, 
+					divergences=show_div,
 					combined=combined,
 					compact=compact,
-					plot_kwargs=plot_kwargs, 
-					hist_kwargs=hist_kwargs, 
-					trace_kwargs=trace_kwargs,
-					legend=legend,
-					labeller=az.labels.NoVarLabeller())
+					labeller=az.labels.NoVarLabeller(),
+					units=None if self.D > 1 else ("$pc$" if self.sampling_space == "physical" else "mas"),
+					fontsize_title=fontsize_title)
 
-			for ax in axes:
-				# --- Set units in parameters ------------------------------
-				title = ax[0].get_title()
-				if self.sampling_space == "physical":
-					if title in ["X","Y","Z"]:
-						ax[0].set_xlabel("$pc$")
-					if title in ["U","V","W"]:
-						ax[0].set_xlabel("$km\\,s^{-1}$")
-				else:
-					ax[0].set_xlabel("mas")
-				if "kappa" in title or "omega" in title:
-					ax[0].set_xlabel("$km\\,s^{-1}\\, pc^{-1}$")
-					#-----------------------------------------------------------
-				ax[1].set_xlabel("Iteration")
-
-			plt.gcf().suptitle("Population parameter: {}".format(var_name),
-						fontsize=fontsize_title)
-			plt.subplots_adjust(left=0,right=1,bottom=0,top=0.95,hspace=0.5,wspace=0.1)
-				
-			#-------------- Save fig --------------------------
-			pdf.savefig(bbox_inches='tight')
-			plt.close(1)
+		for var_name in self.trace_variables:
+			self._plot_trace_page(pdf,
+				var_names=[var_name],
+				title="Population parameter: {}".format(var_name),
+				figsize=figsize,
+				divergences=show_div,
+				combined=combined,
+				compact=compact,
+				labeller=az.labels.NoVarLabeller(),
+				fontsize_title=fontsize_title)
 
 		pdf.close()
 
@@ -1643,27 +1663,40 @@ class Inference:
 		chains=None
 		):
 		"""
-		This function plots the prior and posterior distributions.
+		This function plots the prior and posterior distributions (ArviZ plot_prior_posterior).
 		"""
 
 		print("Plotting checks ...")
 		file_plots = self.dir_out+"/Prior_check.pdf" if (file_plots is None) else file_plots
 
-		if chains is None:
-			data = self.trace
-		else:
-			data = az.utils.get_coords(self.trace,{"chain":chains})
+		if self.ds_prior is None:
+			warnings.warn("There are no prior samples, the prior check is skipped.")
+			return
+
+		prior     = self.ds_prior
+		posterior = self.ds_posterior
+		if chains is not None:
+			posterior = posterior.sel(chain=chains)
+		data = xarray.DataTree.from_dict({"prior":prior,"posterior":posterior})
 
 		pdf = PdfPages(filename=file_plots)
 		for var in self.chk_variables:
-			plt.figure(0,figsize=figsize)
-			az.plot_dist_comparison(data,
-				var_names=var,
-				figsize=figsize,
-				textsize=2,
-				backend_kwargs={"tight_layout":True})
-			pdf.savefig(bbox_inches='tight')
-			plt.close(0)
+			if var not in prior.data_vars or var not in posterior.data_vars:
+				continue
+			n_panels = int(np.prod([n for d,n in posterior[var].sizes.items()
+							if d not in ["chain","draw"]]))
+			n_rows = int(np.ceil(n_panels/3))
+			pc_kwargs = {"col_wrap":3,"figure_kwargs":{"figsize":
+				(12,3*n_rows) if figsize is None else figsize}}
+			pc = az.plot_prior_posterior(data,
+				var_names=[var],
+				labeller=az.labels.NoVarLabeller(),
+				backend="matplotlib",
+				**pc_kwargs)
+			fig = pc.viz["figure"].item()
+			fig.suptitle(var)
+			pdf.savefig(fig,bbox_inches='tight')
+			plt.close(fig)
 		pdf.close()
 
 	def _extract(self,group="posterior",n_samples=None,chains=None):
@@ -2107,8 +2140,8 @@ class Inference:
 			#-------------------------------------------
 
 			#------------ Colormaps ------------------------
-			cmap_pos = cm.get_cmap(source_kwargs["cmap_mix"])
-			cmap_vel = cm.get_cmap(source_kwargs["cmap_mix"])
+			cmap_pos = matplotlib.colormaps.get_cmap(source_kwargs["cmap_mix"])
+			cmap_vel = matplotlib.colormaps.get_cmap(source_kwargs["cmap_mix"])
 			#------------------------------------------------
 
 			#-------- Normalizations --------------------------------
@@ -2132,8 +2165,8 @@ class Inference:
 			#----------------------------------------------------------
 
 			#------------ Colormaps --------------------------
-			cmap_pos = cm.get_cmap(source_kwargs["cmap_pos"])
-			cmap_vel = cm.get_cmap(source_kwargs["cmap_vel"])
+			cmap_pos = matplotlib.colormaps.get_cmap(source_kwargs["cmap_pos"])
+			cmap_vel = matplotlib.colormaps.get_cmap(source_kwargs["cmap_vel"])
 			#-------------------------------------------------
 
 			#------------ Normalizations ------------------------
@@ -2420,6 +2453,54 @@ class Inference:
 
 		return field
 
+	#------------- Column order of the ArviZ 0.x summaries (kept for OBs/OCs scripts) ---
+	SUMMARY_COLUMNS = ["mean","median","sd","mad","hdi_lo","hdi_hi",
+						"mcse_mean","mcse_median","mcse_sd","ess_bulk","ess_tail","r_hat"]
+
+	@staticmethod
+	def _summary(data,var_names=None,coords=None,stat_focus="mean",hdi_prob=0.95,
+		extend=True,kind=None,round_to=None):
+		"""
+		ArviZ >= 1.3 summary returning the ArviZ 0.x layout used by Kalkayotl's outputs:
+		columns mean, sd, hdi_2.5%, hdi_97.5% (for hdi_prob=0.95), mcse_mean, mcse_sd,
+		ess_bulk, ess_tail and r_hat, without rounding unless round_to is given.
+		Arguments:
+			data: Dataset, or dict of 1D arrays of samples.
+			stat_focus: "mean" or "median".
+			extend: include the diagnostics (as ArviZ 0.x extend=True), unless kind="stats".
+		"""
+		if isinstance(data,dict):
+			data = xarray.Dataset({k:(("chain","draw"),np.asarray(v).reshape(1,-1))
+								for k,v in data.items()})
+		if coords is not None:
+			data = data.sel(coords)
+
+		kind = ("all" if extend else "stats") if kind is None else kind
+		if stat_focus == "median":
+			kind = kind + "_median"
+
+		df = az.summary(data,var_names=var_names,kind=kind,
+				ci_prob=hdi_prob,ci_kind="hdi",round_to="none")
+
+		#------- HDI: ArviZ "median" kinds return ETI, so compute the HDI ----------
+		lo = "hdi_{0:g}%".format(100*(1-hdi_prob)/2)
+		hi = "hdi_{0:g}%".format(100*(1+hdi_prob)/2)
+		ci_cols = [c for c in df.columns if c.endswith("_lb") or c.endswith("_ub")]
+		if any(c.startswith("eti") for c in ci_cols):
+			hdi = az.summary(data,var_names=var_names,kind="stats",
+				ci_prob=hdi_prob,ci_kind="hdi",round_to="none")
+			hdi = hdi[[c for c in hdi.columns if c.startswith("hdi")]]
+			df = df.drop(columns=ci_cols).join(hdi)
+			ci_cols = list(hdi.columns)
+		df = df.rename(columns={c:(lo if c.endswith("_lb") else hi) for c in ci_cols})
+		#----------------------------------------------------------------------------
+
+		order = [c.replace("hdi_lo",lo).replace("hdi_hi",hi) for c in Inference.SUMMARY_COLUMNS]
+		df = df[[c for c in order if c in df.columns] + [c for c in df.columns if c not in order]]
+		if round_to is not None:
+			df = df.round(round_to)
+		return df
+
 	def _get_map(self,var_names):
 		#------------------------------------
 		labeller = az.labels.BaseLabeller()
@@ -2427,12 +2508,11 @@ class Inference:
 		#------------------------------------
 
 		idx_map = np.unravel_index(np.argmax(
-			self.trace.sample_stats.lp.values),
-			shape=self.trace.sample_stats.lp.values.shape)
+			self.trace["sample_stats"]["lp"].values),
+			shape=self.trace["sample_stats"]["lp"].values.shape)
 		
 		data = az.extract(self.ds_posterior,var_names=var_names)
-		data_map = az.utils.get_coords(data,
-			{"chain":idx_map[0],"draw":idx_map[1]})
+		data_map = self.ds_posterior[var_names].isel(chain=idx_map[0],draw=idx_map[1])
 		
 		joined = data_map.assign_coords(metric=metric_names).reset_coords(drop=True)
 		n_metrics = len(metric_names)
@@ -2443,7 +2523,7 @@ class Inference:
 		)
 		indices = []
 		for i, (var_name, sel, isel, values) in enumerate(
-			az.sel_utils.xarray_var_iter(joined, skip_dims={"metric"})
+			az.xarray_var_iter(joined, skip_dims={"metric"})
 		):
 			summary_df.iloc[i] = values
 			indices.append(labeller.make_label_flat(var_name, sel, isel))
@@ -2477,7 +2557,7 @@ class Inference:
 		if chains is None:
 			data = self.ds_posterior
 		else:
-			data = az.utils.get_coords(self.ds_posterior,{"chain":chains})
+			data = self.ds_posterior.sel(chain=chains)
 		#-------------------------------------------------------------------
 		
 
@@ -2486,7 +2566,7 @@ class Inference:
 
 		tmps = []
 		for coord in data.coords["coordinate"]:
-			df_tmp  = az.summary(data,var_names=self.source_variables,
+			df_tmp  = self._summary(data,var_names=self.source_variables,
 							coords={"coordinate":coord},
 							stat_focus = stat_focus,
 							hdi_prob=hdi_prob,
@@ -2498,7 +2578,7 @@ class Inference:
 			tmps.append(df_tmp)
 
 
-		df_tmp = az.summary(data,var_names=self.distance_var,
+		df_tmp = self._summary(data,var_names=self.distance_var,
 						stat_focus = stat_focus,
 						hdi_prob=hdi_prob,
 						extend=True)
@@ -2536,7 +2616,7 @@ class Inference:
 		#-------------- Global statistics ----------------------------------
 		if len(self.cluster_variables) > 0:
 			grp_csv = self.dir_out +"/Cluster_statistics.csv"
-			df_grp = az.summary(data,var_names=self.cluster_sts_var,
+			df_grp = self._summary(data,var_names=self.cluster_sts_var,
 							stat_focus=stat_focus,
 							hdi_prob=hdi_prob,
 							round_to=5,
@@ -2550,7 +2630,7 @@ class Inference:
 			_,_,exp,rot,T = self._kinematic_indices(
 					group="posterior",chains=chains)
 
-			# df_field = az.summary(data={
+			# df_field = self._summary(data={
 			# 	"Exp [m.s-1.pc-1]":exp,
 			# 	"Rot [m.s-1.pc-1]":rot,
 			# 	"Txx [m.s-1.pc-1]":T[:,0,0],
@@ -2572,7 +2652,7 @@ class Inference:
 
 			#----------- Notation as in Lindegren et al. 2000 --------------
 			
-			df_Lenn = az.summary(data={
+			df_Lenn = self._summary(data={
 				"kappa [m.s-1.pc-1]": exp,
 				"kappa_x [m.s-1.pc-1]": T[:,0,0],
 				"kappa_y [m.s-1.pc-1]": T[:,1,1],
@@ -2597,7 +2677,7 @@ class Inference:
 
 			#----------- Linear velocity field vectors ---------------------
 			field = self.linear_velocity_field(T)
-			df_field = az.summary(data=field,
+			df_field = self._summary(data=field,
 				stat_focus=stat_focus,
 				hdi_prob=hdi_prob,
 				kind="stats",

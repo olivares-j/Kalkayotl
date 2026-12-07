@@ -22,7 +22,7 @@ https://www.aanda.org/articles/aa/pdf/2020/12/aa37846-20.pdf) and [paperII](http
 You can do this by Anaconda with the following command:
 
 ```
-conda create -n kalkayotl -c conda-forge pymc==6.4.0 h5py h5netcdf dill
+conda create -n kalkayotl -c conda-forge pymc==6.4.0 arviz==1.3 h5py h5netcdf dill
 ```
 The previous line will provide the basic installation. Depending on your machine and demands, accelerators like JAX will need to be installed in CPU or GPU version. 
 
@@ -83,12 +83,15 @@ kal.load_data(file_data, release="dr4")   # or "dr3", or None (legacy)
 - `release="dr4"` subtracts `tentative_parallax_bias`, handles hot-star radial velocities, and uses the Lindegren et al. (2026) angular covariance of parallax systematics. Required columns: `tentative_parallax_bias`, `phot_g_mean_mag`, `ecl_lat`; for 6D also `grvs_mag` and `rv_template_teff`.
 - Defaults can be changed with `release_args` (see `kalkayotl.Gaia.DEFAULT_ARGS`). The parameters used are written to `Release_recipe.json` in the output directory.
 
+**PyMC 6 and ArviZ 1 (version 3.0.0)**
+Since version 3.0.0 Kalkayotl requires PyMC >= 6.4 and ArviZ >= 1.3; use version 2.2 for PyMC 5 and ArviZ 0.x. The output files keep their names and formats: the chains, prior and observed data are netCDF files written by xarray's DataTree (read them with `xarray.open_datatree` or `arviz.from_netcdf`), and the statistics CSV files keep the ArviZ 0.x columns (`mean, sd, hdi_2.5%, hdi_97.5%, mcse_mean, mcse_sd, ess_bulk, ess_tail, r_hat`), unrounded. The trace and prior-check plots now use ArviZ's `plot_trace_dist` and `plot_prior_posterior`, so their look changes, and `plot_chains` ignores the arguments `lines`, `legend`, `plot_kwargs`, `hist_kwargs` and `trace_kwargs`, which have no ArviZ 1 equivalent.
+
 **NOTE on PyMC error**
 Earlier versions of this README asked users to edit PyMC's `transforms.py` to avoid the error
 ```
 IndexError: only integers, slices (`:`), ellipsis (`...`), numpy.newaxis (`None`) and integer or boolean arrays are valid indices
 ```
-raised by `CholeskyCovPacked.backward`. Since version 2.2.0, Kalkayotl applies an equivalent fix automatically when it is imported, so no change to the PyMC installation is needed (tested with PyMC 5.28.5 and 6.4.0). Kalkayotl currently requires PyMC < 6 and ArviZ < 1.
+raised by `CholeskyCovPacked.backward`. Since version 2.2.0, Kalkayotl applies an equivalent fix automatically when it is imported, so no change to the PyMC installation is needed (tested with PyMC 6.4.0).
 
 
 ## Running the code
