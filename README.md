@@ -8,8 +8,8 @@ Kalkayotl is a Bayesian inference code designed to obtain samples of the joint p
 https://www.aanda.org/articles/aa/pdf/2020/12/aa37846-20.pdf) and [paperII](https://www.aanda.org/articles/aa/pdf/2025/01/aa48362-23.pdf).**
 
 ## Updates
-- This is the 2.1 version which now allows 6D modelling of stellar systems.
-- The parallax spatial correlation of Lindegren et al. 2020 (Gaia eDR3) is now included as the default one in version 1.1.
+- This is the 2.2 version which now allows 6D modelling of stellar systems.
+- The Gaia DR3 and DR4 recipes have been included, we notice that there are currently no-proper motions covariance and thus the DR3 are used instead.
 
 
 
@@ -18,11 +18,11 @@ https://www.aanda.org/articles/aa/pdf/2020/12/aa37846-20.pdf) and [paperII](http
 1. Get the code from https://github.com/olivares-j/Kalkayotl, you can fork, clone, or download. For the 1D version use the branch labelled v1.0. For the 3D and 6D versions use the v2.0 branch.
 
 
-2. I strongly recommend creating an independent conda environment (see for example: https://docs.conda.io/projects/conda/en/latest/user-guide/tasks/manage-environments.html, this will avoid mixing python packages). This new environment must have python 3.11.
+2. I strongly recommend creating an independent conda environment (see for example: https://docs.conda.io/projects/conda/en/latest/user-guide/tasks/manage-environments.html, this will avoid mixing python packages). This new environment must have python 3.14.
 You can do this by Anaconda with the following command:
 
 ```
-conda create -n kalkayotl -c conda-forge pymc arviz numpy scipy astropy pandas h5py dill
+conda create -n kalkayotl -c conda-forge pymc==6.4.0 h5py h5netcdf dill
 ```
 The previous line will provide the basic installation. Depending on your machine and demands, accelerators like JAX will need to be installed in CPU or GPU version. 
 

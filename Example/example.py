@@ -25,7 +25,7 @@ os.environ["OMP_NUM_THREADS"] = "1" # Avoids overlapping of processes
 import numpy as np
 
 #----- Import the module -------------------------------
-# sys.path.append('/home/jolivares/Repos/Kalkayotl/src/')
+sys.path.append('/home/jolivares/Repos/Kalkayotl/src/')
 from kalkayotl.inference import Inference
 #-------------------------------------------------------
 
