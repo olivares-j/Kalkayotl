@@ -25,7 +25,7 @@ os.environ["OMP_NUM_THREADS"] = "1" # Avoids overlapping of processes
 import numpy as np
 
 #----- Import the module -------------------------------
-# sys.path.append('/home/jolivares/Repos/Kalkayotl/src/')
+sys.path.append('/home/jolivares/Repos/Kalkayotl/src/')
 from kalkayotl.inference import Inference
 #-------------------------------------------------------
 
@@ -255,15 +255,17 @@ kal = Inference(dimension=dimension,
 				dir_out=dir_out,
 				indep_measures=indep_measures,
 				reference_system=reference_system,
-				sampling_space=sampling_space)
+				sampling_space=sampling_space,
+				zero_points=zero_points)
 #---------------------------------------------------
 
 #-------- Load the data set --------------------
 # It will use the Gaia column names by default.
 kal.load_data(file_data,
-			release=release,
-			release_args=release_args,
-			zero_points=zero_points if release is None else None)
+			# release=release,
+			# release_args=release_args,
+			# zero_points=zero_points if release is None else None
+			)
 #------------------------------------------------
 
 #------ Prepares the model ---------------------------
