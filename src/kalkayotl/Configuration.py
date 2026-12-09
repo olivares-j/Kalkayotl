@@ -28,12 +28,25 @@ IGNORED_KEYS = {"init":["dir_out","precision"],
 
 #=========================== JSON conversion ====================================
 def jsonable(obj,path="configuration"):
-	'''
-	Converts obj into JSON-compatible types.
-	NumPy arrays become lists, non-finite floats become the strings
-	"NaN", "Infinity" and "-Infinity", and anything else that JSON cannot hold
-	(e.g. a function) becomes its text representation, with a warning.
-	'''
+	"""Converts an object into JSON-compatible types.
+
+	NumPy arrays become lists, non-finite floats become the strings "NaN",
+	"Infinity" and "-Infinity", pandas objects become dictionaries, and anything
+	else that JSON cannot hold (e.g. a function) becomes its text representation,
+	with a warning.
+
+	Parameters
+	----------
+	obj : object
+	    Object to convert.
+	path : str, default "configuration"
+	    Location of the object, used in the warnings.
+
+	Returns
+	-------
+	object
+	    JSON-compatible copy of ``obj``.
+	"""
 	if obj is None or isinstance(obj,(bool,str)):
 		return obj
 	if isinstance(obj,(np.bool_,)):
@@ -58,13 +71,15 @@ def jsonable(obj,path="configuration"):
 	return text
 
 def dumps(configuration):
-	'''Canonical JSON text (sorted keys), used for storage and comparison.'''
+	"""Canonical JSON text (sorted keys) of a configuration, used for storage and comparison.
+	"""
 	return json.dumps(jsonable(configuration),sort_keys=True)
 #================================================================================
 
 #=========================== Provenance helpers =================================
 def file_checksum(path):
-	'''SHA-256 of a file, or None if it cannot be read.'''
+	"""SHA-256 checksum of a file (hexadecimal string), or None if it cannot be read.
+	"""
 	try:
 		h = hashlib.sha256()
 		with open(path,"rb") as f:
@@ -75,10 +90,20 @@ def file_checksum(path):
 		return None
 
 def describe_file(path):
+	"""Absolute path and SHA-256 checksum of a file, as a dictionary.
+	"""
 	return {"path":os.path.abspath(path),"sha256":file_checksum(path)}
 
 def versions():
-	'''Versions of Kalkayotl and its main dependencies, plus the git commit of the source tree.'''
+	"""Versions of Kalkayotl, its main dependencies and Python.
+
+	Returns
+	-------
+	dict
+	    Package versions (None for packages not installed), the git commit and
+	    branch of the source tree when it is a git clone (``kalkayotl_git``),
+	    and the source folder (``kalkayotl_source``).
+	"""
 	from importlib import metadata
 	out = {}
 	for pkg in ["kalkayotl","pymc","pytensor","arviz","numpy","scipy","xarray","pandas"]:
@@ -101,10 +126,13 @@ def versions():
 	return out
 
 def now():
+	"""Current local time in ISO 8601 format, with seconds and time zone.
+	"""
 	return datetime.datetime.now().astimezone().isoformat(timespec="seconds")
 
 class Tee(io.TextIOBase):
-	'''Writes to the terminal and keeps a copy of the text.'''
+	"""Text stream that writes to another stream (the terminal) and keeps a copy of the text.
+	"""
 	def __init__(self,stream):
 		self.stream = stream
 		self.buffer = io.StringIO()
@@ -115,12 +143,28 @@ class Tee(io.TextIOBase):
 	def flush(self):
 		self.stream.flush()
 	def lines(self):
+		"""Non-empty lines written so far, without trailing spaces.
+		"""
 		return [l.rstrip() for l in self.buffer.getvalue().splitlines() if l.strip() != ""]
 #================================================================================
 
 #=========================== Comparison =========================================
 def model_part(configuration):
-	'''The model-defining part of a configuration, as canonical JSON-compatible data.'''
+	"""The part of a configuration that defines the model.
+
+	The sections ``init``, ``load_data`` and ``setup``, without the keys that do
+	not change the model (output directory, printing precision, path of the data
+	file, which is compared through its checksum, and the printed statements).
+
+	Parameters
+	----------
+	configuration : dict or str
+	    Configuration, or its JSON text.
+
+	Returns
+	-------
+	dict
+	"""
 	cfg = json.loads(dumps(configuration)) if not isinstance(configuration,str) else json.loads(configuration)
 	out = {}
 	for section in MODEL_SECTIONS:
@@ -131,7 +175,23 @@ def model_part(configuration):
 	return out
 
 def differences(stored,current,prefix=""):
-	'''List of the keys whose values differ between two JSON-compatible objects.'''
+	"""Keys whose values differ between two JSON-compatible objects.
+
+	Floats are compared with a relative tolerance of 1e-12.
+
+	Parameters
+	----------
+	stored, current : object
+	    The two objects.
+	prefix : str, default ""
+	    Prefix of the key names (used in the recursion).
+
+	Returns
+	-------
+	list of str
+	    Dotted names of the differing keys, marked "(new)" or "(removed)" when a
+	    key is in only one of the objects.
+	"""
 	if isinstance(stored,dict) and isinstance(current,dict):
 		diff = []
 		for key in sorted(set(stored) | set(current)):
@@ -153,11 +213,31 @@ def differences(stored,current,prefix=""):
 	return [] if stored == current else [prefix]
 
 def check(stored_text,current,what,on_mismatch="error"):
-	'''
-	Compares the configuration stored with an output (JSON text, or None if absent)
-	with the current one. on_mismatch: "error", "warn" or "ignore".
-	Returns the list of differing keys.
-	'''
+	"""Compares the configuration stored with an output with the current one.
+
+	Parameters
+	----------
+	stored_text : str or None
+	    JSON text stored with the output, or None if the output has none (outputs
+	    of older versions, reused with a warning).
+	current : dict
+	    Current configuration.
+	what : str
+	    Name of the output, used in the messages (e.g. "Chains.nc").
+	on_mismatch : {"error", "warn", "ignore"}, default "error"
+	    What to do if the model parts differ: raise an error, warn, or skip the
+	    check.
+
+	Returns
+	-------
+	list of str
+	    The differing keys (empty if they match or the check is skipped).
+
+	Raises
+	------
+	RuntimeError
+	    If the configurations differ and ``on_mismatch="error"``.
+	"""
 	assert on_mismatch in ["error","warn","ignore"], "Error: on_mismatch must be error, warn or ignore"
 	if on_mismatch == "ignore":
 		return []
@@ -176,7 +256,27 @@ def check(stored_text,current,what,on_mismatch="error"):
 	return diff
 
 def read_netcdf(file):
-	'''Configuration stored in a netCDF output, or None.'''
+	"""Configuration stored in a netCDF output (``Chains.nc`` or ``Prior.nc``).
+
+	Parameters
+	----------
+	file : str
+	    The netCDF file.
+
+	Returns
+	-------
+	str or None
+	    The JSON text of the configuration, or None if the file has none or
+	    cannot be read.
+
+	Examples
+	--------
+	>>> import json
+	>>> from kalkayotl import Configuration
+	>>> cfg = json.loads(Configuration.read_netcdf("6D_Gaussian/Chains.nc"))
+	>>> cfg["load_data"]["release"]
+	'dr4'
+	"""
 	import xarray
 	try:
 		with xarray.open_datatree(file) as dt:

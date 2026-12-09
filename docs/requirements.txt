@@ -1,0 +1,9 @@
+# Packages needed to build the manual (pip install -r docs/requirements.txt).
+# PyMC, ArviZ and the other heavy dependencies are mocked in conf.py.
+sphinx>=8
+myst-parser>=4
+furo
+numpy
+scipy
+pandas
+matplotlib

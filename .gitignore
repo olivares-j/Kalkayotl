@@ -5,3 +5,4 @@
 *.h5
 *.nc
 src/Kalkayotl.egg-info
+docs/_build/

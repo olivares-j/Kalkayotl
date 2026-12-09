@@ -122,9 +122,25 @@ DR4_HOT = {"grvs_limit":12.0,"teff_bright":14500.,"teff_faint":8500.}
 
 #============================== Columns ==========================================
 def columns(release,dimension,indep_measures=False):
-	'''
-	Returns the extra columns (required, optional) needed by a release.
-	'''
+	"""Extra columns needed by a data release, besides the Gaia observables.
+
+	Parameters
+	----------
+	release : {None, "dr3", "dr4"}
+	    Gaia data release.
+	dimension : {1, 3, 6}
+	    Dimension of the model.
+	indep_measures : bool, default False
+	    If True the angular covariances are not computed, so the DR4 columns they
+	    need (``phot_g_mean_mag``, ``ecl_lat``) are not required.
+
+	Returns
+	-------
+	required : list of str
+	    Columns that must be present.
+	optional : list of str
+	    Columns used when present (``grvs_mag``, ``rv_template_teff`` in 6D).
+	"""
 	assert release in RELEASES, "Error: release must be one of {0}".format(RELEASES)
 	required = []
 	optional = []
@@ -143,9 +159,27 @@ def columns(release,dimension,indep_measures=False):
 	return required,optional
 
 def resolve_args(release,release_args=None):
-	'''
-	Merges user release_args with the release defaults.
-	'''
+	"""Merges the user's ``release_args`` with the defaults of the release.
+
+	Parameters
+	----------
+	release : {None, "dr3", "dr4"}
+	    Gaia data release.
+	release_args : dict, optional
+	    Overrides of ``DEFAULT_ARGS[release]``. ``inflation`` may give only one of
+	    its keys (``parallax``, ``pm``).
+
+	Returns
+	-------
+	dict
+	    The parameters to use.
+
+	Raises
+	------
+	AssertionError
+	    If a key is unknown for the release or a value is not valid (e.g.
+	    ``hot_rv="inflate"`` without a positive ``sigma_hot``).
+	"""
 	assert release in RELEASES, "Error: release must be one of {0}".format(RELEASES)
 	args = deepcopy(DEFAULT_ARGS[release])
 	if release_args is None:
@@ -175,11 +209,22 @@ def resolve_args(release,release_args=None):
 
 #============================ Corrections ========================================
 def dr3_parallax_zero_point(data):
-	'''
-	Lindegren et al. 2021 parallax zero point [mas] for each source,
-	computed with the official gaiadr3_zeropoint package.
-	Sources whose astrometric_params_solved is not 31 or 95 get NaN.
-	'''
+	"""Gaia DR3 parallax zero point of Lindegren et al. (2021), source by source.
+
+	Computed with the official ``gaiadr3-zeropoint`` package.
+
+	Parameters
+	----------
+	data : pandas.DataFrame
+	    Must contain ``phot_g_mean_mag``, ``nu_eff_used_in_astrometry``,
+	    ``pseudocolour``, ``ecl_lat`` and ``astrometric_params_solved``.
+
+	Returns
+	-------
+	ndarray
+	    Zero point in mas, to be subtracted from the parallaxes. NaN for sources
+	    whose ``astrometric_params_solved`` is not 31 or 95.
+	"""
 	try:
 		from zero_point import zpt
 	except ImportError as e:
@@ -204,9 +249,8 @@ def dr3_parallax_zero_point(data):
 	return zp
 
 def _fill_missing_bias(data,bias,policy,report):
-	'''
-	Applies the missing-bias policy. Returns (data,bias).
-	'''
+	"""Applies the ``missing_bias`` policy ("median", "drop" or "error") to the sources without parallax bias. Returns ``(data, bias)``.
+	"""
 	missing = ~np.isfinite(bias)
 	n_missing = int(missing.sum())
 	report["n_missing_bias"] = n_missing
@@ -231,11 +275,23 @@ def _fill_missing_bias(data,bias,policy,report):
 		return data,bias
 
 def cgb21_pm_correction(ra,dec,g):
-	'''
-	Cantat-Gaudin & Brandt 2021, Eq. (5) and Appendix A.
-	Returns the proper-motion corrections (dpmra,dpmdec) in mas/yr that must be
-	SUBTRACTED from the (E)DR3 proper motions. Zero for G >= 13 or missing G.
-	'''
+	"""Bright-star proper-motion correction of Cantat-Gaudin & Brandt (2021).
+
+	Eq. (5) and Appendix A, with the spin components of their Table 1.
+
+	Parameters
+	----------
+	ra, dec : array_like
+	    Positions in degrees.
+	g : array_like
+	    G magnitudes.
+
+	Returns
+	-------
+	dpmra, dpmdec : ndarray
+	    Corrections in mas/yr, to be subtracted from the (E)DR3 proper motions.
+	    Zero for G >= 13 or missing G.
+	"""
 	ra  = np.deg2rad(np.asarray(ra,dtype=float))
 	dec = np.deg2rad(np.asarray(dec,dtype=float))
 	g   = np.asarray(g,dtype=float)
@@ -250,10 +306,23 @@ def cgb21_pm_correction(ra,dec,g):
 	return dpmra/1000.,dpmdec/1000.
 
 def katz23_rv_correction(grvs,teff):
-	'''
-	Katz et al. 2023, Eq. (5). Correction [km/s] to SUBTRACT from DR3 radial_velocity.
-	Applies to rv_template_teff < 8500 K and grvs_mag >= 11; zero otherwise.
-	'''
+	"""Radial-velocity offset of Katz et al. (2023), Eq. (5), for Gaia DR3.
+
+	Parameters
+	----------
+	grvs : array_like
+	    ``grvs_mag``.
+	teff : array_like
+	    ``rv_template_teff`` in K.
+
+	Returns
+	-------
+	correction : ndarray
+	    Offset in km/s, to be subtracted from ``radial_velocity``. Zero unless
+	    Teff < 8500 K and grvs_mag >= 11.
+	used : ndarray of bool
+	    Sources to which the correction applies.
+	"""
 	grvs = np.asarray(grvs,dtype=float)
 	teff = np.asarray(teff,dtype=float)
 	a,b,c = KATZ23
@@ -262,10 +331,26 @@ def katz23_rv_correction(grvs,teff):
 	return np.where(use,corr,0.0),use
 
 def blomme23_rv_correction(grvs,teff):
-	'''
-	Blomme et al. 2023, Eq. (1). Offset [km/s] to SUBTRACT from DR3 radial_velocity:
-	RV_corr = RV - 7.98 + 1.135 grvs_mag, for 8500 <= Teff <= 14500 K and 6 <= grvs_mag <= 12.
-	'''
+	"""Radial-velocity offset of hot stars of Blomme et al. (2023), Eq. (1), for Gaia DR3.
+
+	The corrected velocity is RV - 7.98 + 1.135 grvs_mag, for
+	8500 K <= Teff <= 14500 K and 6 <= grvs_mag <= 12.
+
+	Parameters
+	----------
+	grvs : array_like
+	    ``grvs_mag``.
+	teff : array_like
+	    ``rv_template_teff`` in K.
+
+	Returns
+	-------
+	offset : ndarray
+	    Offset in km/s, to be subtracted from ``radial_velocity``; zero outside
+	    the ranges above.
+	used : ndarray of bool
+	    Sources to which the correction applies.
+	"""
 	grvs = np.asarray(grvs,dtype=float)
 	teff = np.asarray(teff,dtype=float)
 	offset = BLOMME23["a"] - BLOMME23["b"]*grvs
@@ -274,10 +359,21 @@ def blomme23_rv_correction(grvs,teff):
 	return np.where(use,offset,0.0),use
 
 def babusiaux23_rv_error_factor(grvs):
-	'''
-	Babusiaux et al. 2023, Sect. 2.1, Fig. 8. Factor multiplying DR3 radial_velocity_error.
-	Returns 1 where grvs_mag is missing.
-	'''
+	"""Factor of the Gaia DR3 radial-velocity uncertainties (Babusiaux et al. 2023, Sect. 2.1, Fig. 8).
+
+	A quadratic function of grvs_mag, with different coefficients for
+	grvs_mag < 12 and grvs_mag >= 12.
+
+	Parameters
+	----------
+	grvs : array_like
+	    ``grvs_mag``.
+
+	Returns
+	-------
+	ndarray
+	    Factor multiplying ``radial_velocity_error``; 1 where grvs_mag is missing.
+	"""
 	grvs = np.asarray(grvs,dtype=float)
 	af,bf,cf = BABUSIAUX23["faint"]
 	ab,bb,cb = BABUSIAUX23["bright"]
@@ -285,13 +381,27 @@ def babusiaux23_rv_error_factor(grvs):
 	return np.where(np.isfinite(grvs),f,1.0)
 
 def dr4_hot_star_flag(grvs,teff):
-	'''
-	Blomme et al. 2026, Sect. 4.5: RVs flagged invalid in all_source_rvs (and therefore
-	absent from gaia_source) when
-	grvs_mag <= 12 and rv_template_teff > 14500 K, or grvs_mag > 12 and rv_template_teff > 8500 K.
-	A missing grvs_mag uses the stricter 8500 K threshold.
-	Returns (hot, unknown) boolean arrays; unknown marks a missing rv_template_teff.
-	'''
+	"""Invalid radial velocities of hot stars in Gaia DR4 (Blomme et al. 2026, Sect. 4.5).
+
+	A radial velocity is invalid when grvs_mag <= 12 and rv_template_teff > 14500 K,
+	or grvs_mag > 12 and rv_template_teff > 8500 K. These velocities are published
+	in ``all_source_rvs`` but not in ``gaia_source``. A missing grvs_mag uses the
+	stricter 8500 K threshold.
+
+	Parameters
+	----------
+	grvs : array_like
+	    ``grvs_mag``.
+	teff : array_like
+	    ``rv_template_teff`` in K (a column of ``all_source_rvs``).
+
+	Returns
+	-------
+	hot : ndarray of bool
+	    Invalid hot-star velocities.
+	unknown : ndarray of bool
+	    Sources without ``rv_template_teff``.
+	"""
 	grvs = np.asarray(grvs,dtype=float)
 	teff = np.asarray(teff,dtype=float)
 	bright = grvs <= DR4_HOT["grvs_limit"]
@@ -301,17 +411,38 @@ def dr4_hot_star_flag(grvs,teff):
 	return hot,unknown
 
 def apply_corrections(data,release,dimension,zero_points=None,release_args=None):
-	'''
-	Applies the release corrections to a DataFrame of Gaia observables.
-	The DataFrame must contain the columns listed by columns().
-	Order: parallax bias, constant zero points (legacy only),
-	proper-motion and RV recipes, hot-star RVs, uncertainty inflation.
+	"""Applies the corrections of a Gaia data release to a table of observables.
 
-	Returns:
-		data (DataFrame) corrected copy,
-		args (dict) the parameters actually used,
-		report (dict) counts for the provenance file.
-	'''
+	The corrections are applied in this order: parallax bias (DR3 zero point or
+	DR4 ``tentative_parallax_bias``), constant zero points (legacy only),
+	proper-motion and radial-velocity recipes (6D), invalid hot-star radial
+	velocities (DR4, ``all_source_rvs`` input), and uncertainty inflation.
+
+	Parameters
+	----------
+	data : pandas.DataFrame
+	    Gaia observables, with the columns listed by :func:`columns`, indexed by
+	    source identifier.
+	release : {None, "dr3", "dr4"}
+	    Gaia data release.
+	dimension : {1, 3, 6}
+	    Dimension of the model.
+	zero_points : dict, optional
+	    Constant offsets per observable. Only with ``release=None``.
+	release_args : dict, optional
+	    Overrides of the release defaults (see :func:`resolve_args`).
+
+	Returns
+	-------
+	data : pandas.DataFrame
+	    Corrected copy of the input. Sources may be dropped with
+	    ``missing_bias="drop"``.
+	args : dict
+	    The parameters actually used.
+	report : dict
+	    What was applied and to how many sources, recorded in
+	    ``Run_configuration.json``.
+	"""
 	assert release in RELEASES, "Error: release must be one of {0}".format(RELEASES)
 	args   = resolve_args(release,release_args)
 	data   = data.copy()
@@ -435,11 +566,26 @@ def apply_corrections(data,release,dimension,zero_points=None,release_args=None)
 
 #========================= Angular covariances ===================================
 def CovariancePM(a,case,scale=1.0):
-	'''
-	Covariance of the proper-motion systematics.
-	Input: angular separations in degrees.
-	Output: [mas/yr]^2 (microarcsec^2 -> 1e-6 mas^2).
-	'''
+	"""Angular covariance of the proper-motion systematics.
+
+	Parameters
+	----------
+	a : array_like
+	    Angular separations in degrees.
+	case : str
+	    The covariance function: "Lindegren+2018" (Eq. 18 of Lindegren et al.
+	    2018), "Vasiliev+2019", "Lindegren+2020" (Eq. 25 of Lindegren et al. 2021,
+	    Gaia EDR3) or "Lindegren+2026". No covariance has been published for Gaia
+	    DR4, so "Lindegren+2026" uses the EDR3 function, scaled by ``scale``.
+	scale : float, default 1.0
+	    Factor multiplying the covariance (the DR4/DR3 variance ratio
+	    ``pm_cov_scale`` for DR4).
+
+	Returns
+	-------
+	ndarray
+	    Covariance in (mas/yr)^2, with the shape of ``a``.
+	"""
 	if case == "Lindegren+2018":
 		'''
 		Assumes that the covariance is given by Eq. 18 of Lindegren et al. 2018.
@@ -468,20 +614,33 @@ def CovariancePM(a,case,scale=1.0):
 	return scale*result
 
 def _legendre(l,x):
+	"""Legendre polynomial of degree ``l`` evaluated at ``x``.
+	"""
 	c = np.zeros(l+1)
 	c[l] = 1.0
 	return legendre.legval(x,c)
 
 def lindegren26_parallax_covariance(theta,g_star,ecl_lat):
-	'''
-	Lindegren et al. 2026, Appendix E, Eqs. (E.4)-(E.14).
-	Covariance of the residual parallax systematics after subtracting the bias.
-	Inputs:
-		theta   (N,N) angular separations in degrees,
-		g_star  (N,) G magnitudes,
-		ecl_lat (N,) ecliptic latitudes in degrees.
-	Output: (N,N) covariance in mas^2.
-	'''
+	"""Angular covariance of the Gaia DR4 parallax systematics (Lindegren et al. 2026, App. E).
+
+	Covariance of the residual parallax systematics after subtracting the bias,
+	Eqs. (E.4)-(E.14). It depends on the angular separation, and on the G
+	magnitude and ecliptic latitude of each source.
+
+	Parameters
+	----------
+	theta : array_like, shape (N, N)
+	    Angular separations in degrees.
+	g_star : array_like, shape (N,)
+	    G magnitudes.
+	ecl_lat : array_like, shape (N,)
+	    Ecliptic latitudes in degrees.
+
+	Returns
+	-------
+	ndarray, shape (N, N)
+	    Covariance in mas^2.
+	"""
 	theta   = np.asarray(theta,dtype=float)
 	g_star  = np.asarray(g_star,dtype=float)
 	ecl_lat = np.asarray(ecl_lat,dtype=float)
@@ -510,11 +669,26 @@ def lindegren26_parallax_covariance(theta,g_star,ecl_lat):
 	return 1e-6*V
 
 def CovarianceParallax(a,case,g_star=None,ecl_lat=None):
-	'''
-	Covariance of the parallax systematics.
-	Input: angular separations in degrees.
-	Output: mas^2 (microarcsec^2 -> 1e-6 mas^2).
-	'''
+	"""Angular covariance of the parallax systematics.
+
+	Parameters
+	----------
+	a : array_like
+	    Angular separations in degrees.
+	case : str
+	    The covariance function: "Lindegren+2018" (Eq. 16 of Lindegren et al.
+	    2018), "Vasiliev+2019", "Lindegren+2020" (Eq. 24 of Lindegren et al. 2021,
+	    Gaia EDR3) or "Lindegren+2026" (Gaia DR4, see
+	    :func:`lindegren26_parallax_covariance`).
+	g_star, ecl_lat : array_like, optional
+	    G magnitudes and ecliptic latitudes (degrees) of the sources; needed by
+	    "Lindegren+2026".
+
+	Returns
+	-------
+	ndarray
+	    Covariance in mas^2, with the shape of ``a``.
+	"""
 	if case == "Lindegren+2018":
 		'''
 		Assumes that the covariance is given by Eq. 16 of Lindegren et al. 2018.
@@ -549,11 +723,30 @@ def CovarianceParallax(a,case,g_star=None,ecl_lat=None):
 	return result
 
 def covariances(theta,data,args,dimension):
-	'''
-	Parallax and proper-motion covariance matrices between sources, plus the
-	shared zero-point uncertainty sigma_Z (added to every parallax pair).
-	Returns (cov_plx, cov_pm); cov_pm is None unless dimension == 6.
-	'''
+	"""Covariance matrices of the parallax and proper-motion systematics between sources.
+
+	The uncertainty of the zero point shared by all sources (``sigma_Z``) is added
+	to every pair of parallaxes.
+
+	Parameters
+	----------
+	theta : array_like, shape (N, N)
+	    Angular separations between the sources, in degrees.
+	data : pandas.DataFrame
+	    The sources; DR4 needs ``phot_g_mean_mag`` and ``ecl_lat``.
+	args : dict
+	    Release parameters (see :func:`resolve_args`): ``corr_func``,
+	    ``sigma_Z`` and ``pm_cov_scale``.
+	dimension : {1, 3, 6}
+	    Dimension of the model.
+
+	Returns
+	-------
+	cov_plx : ndarray, shape (N, N)
+	    Parallax covariance in mas^2.
+	cov_pm : ndarray, shape (N, N), or None
+	    Proper-motion covariance in (mas/yr)^2; None unless ``dimension`` is 6.
+	"""
 	case = args["corr_func"]
 	if case == "Lindegren+2026":
 		cov_plx = CovarianceParallax(theta,case,
@@ -574,11 +767,33 @@ def covariances(theta,data,args,dimension):
 	return cov_plx,cov_pm
 
 def make_positive_definite(cov,jitter_max,name="covariance"):
-	'''
-	Checks positive definiteness with a Cholesky decomposition. If it fails,
-	adds an increasing diagonal term up to jitter_max [same units as cov].
-	Returns (cov, jitter).
-	'''
+	"""Makes a covariance matrix positive definite, if needed, with a small diagonal term.
+
+	The matrix is tested with a Cholesky decomposition. If it fails, a diagonal
+	term starting at 1e-12 is added and increased tenfold until the
+	decomposition succeeds or the term exceeds ``jitter_max``.
+
+	Parameters
+	----------
+	cov : ndarray, shape (N, N)
+	    Covariance matrix.
+	jitter_max : float
+	    Largest diagonal term allowed, in the units of ``cov``.
+	name : str, default "covariance"
+	    Name used in the messages.
+
+	Returns
+	-------
+	cov : ndarray
+	    The (possibly modified) matrix.
+	jitter : float
+	    The diagonal term added (0 if none).
+
+	Raises
+	------
+	ValueError
+	    If the matrix is not positive definite even with ``jitter_max``.
+	"""
 	try:
 		np.linalg.cholesky(cov)
 		return cov,0.0

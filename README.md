@@ -17,7 +17,7 @@ Kalkayotl is meant to run inside its own conda environment, which provides all i
 1. Get the code from https://github.com/olivares-j/Kalkayotl (fork, clone or download). Branches:
    - `v1.0`: the 1D version;
    - `v2.0`: version 2.2, for PyMC 5 and ArviZ 0.x;
-   - `pymc6`: version 2.3, for PyMC ≥ 6.4 and ArviZ ≥ 1.3.
+   - `v2.3`: version 2.3, for PyMC ≥ 6.4 and ArviZ ≥ 1.3.
 
 2. Create a conda environment with the dependencies (Python 3.12 to 3.14; tested with 3.14):
 

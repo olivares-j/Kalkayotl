@@ -71,8 +71,56 @@ from kalkayotl.Transformations import np_astrometry_and_rv_to_galactic_xyzuvw #6
 az.rcParams["plot.max_subplots"] = 200
 
 class Inference:
-	"""
-	This class provides flexibility to infer the distance distribution given the parallax and its uncertainty
+	"""Bayesian inference of the phase-space structure of a stellar system.
+
+	An ``Inference`` object reads the Gaia data of the members of a stellar system,
+	builds the hierarchical model, samples its posterior and analyses the result.
+	The methods are called in this order: :meth:`load_data`, :meth:`setup`,
+	:meth:`run`, and then :meth:`load_trace` and the analysis methods
+	(:meth:`convergence`, :meth:`plot_chains`, :meth:`plot_prior_check`,
+	:meth:`plot_model`, :meth:`save_statistics`, :meth:`save_samples`).
+
+	Parameters
+	----------
+	dimension : {1, 3, 6}
+	    Dimension of the model: distances (1), positions (3), or positions and
+	    velocities (6).
+	dir_out : str
+	    Output directory. It must exist. All outputs, including
+	    ``Run_configuration.json``, are written there.
+	zero_points : dict, optional
+	    Deprecated: pass the constant zero points to :meth:`load_data`.
+	indep_measures : bool, default False
+	    If True, the measurements of different sources are treated as independent
+	    and the angular covariances of the Gaia systematics are neglected.
+	reference_system : {"Galactic", "ICRS"}, default "Galactic"
+	    Frame of the Cartesian positions (pc) and velocities (km/s) in 3D and 6D.
+	sampling_space : {"physical", "observed"}, default "physical"
+	    Space in which the sources are sampled. "observed" (parallax space) is
+	    valid only in 1D. The units of the parameters and hyper-parameters given to
+	    :meth:`setup` must be those of this space.
+	id_name : str, default "source_id"
+	    Name of the column with the source identifiers.
+	precision : int, default 2
+	    Number of decimals of the NumPy arrays printed on screen.
+	input_statistic : str, default "mean"
+	    Column read from a Kalkayotl statistics file when a parameter of
+	    :meth:`setup` is given as a file name.
+	**kwargs
+	    Recorded in ``Run_configuration.json``; not used otherwise.
+
+	Examples
+	--------
+	>>> from kalkayotl.inference import Inference
+	>>> kal = Inference(dimension=6, dir_out="6D_Gaussian")
+	>>> kal.load_data("members.csv", release="dr4")
+	>>> kal.setup(prior="Gaussian",
+	...           parameters={"location": None, "scale": None},
+	...           hyper_parameters={"location": None, "scale": None, "eta": None},
+	...           parametrization="central")
+	>>> kal.run(tuning_iters=1000, sample_iters=1000)
+	>>> kal.load_trace()
+	>>> kal.save_statistics()
 	"""
 	def __init__(self,dimension,
 				dir_out,
@@ -84,9 +132,7 @@ class Inference:
 				precision=2,
 				input_statistic="mean",
 				**kwargs):
-		"""
-		Arguments:
-		dimension (integer):  Dimension of the inference 
+		"""Creates the inference object. See the class documentation for the parameters.
 		"""
 		np.set_printoptions(precision=precision,suppress=True)
 		gaia_observables = ["ra","dec","parallax","pmra","pmdec","radial_velocity",
@@ -242,27 +288,52 @@ class Inference:
 		sky_error_factor=1.e6,
 		*args,
 		**kwargs):
-		"""
-		This function reads the data and applies the Gaia data-release corrections.
+		"""Reads the data and applies the corrections of the Gaia data release.
 
-		Arguments:
-		file_data (string): The path to a CSV file.
+		The input is a CSV file with one row per source and the Gaia column names.
+		The columns needed depend on the dimension and on the release (see
+		:func:`kalkayotl.Gaia.columns`). Sources with missing values are dropped,
+		except in 6D for the radial velocity, which may be missing. The identifiers
+		of the sources used are written to ``Identifiers.csv`` and the corrected data
+		to ``Observations.nc``.
 
-		release (None, "dr3" or "dr4"): Gaia data release of the input data.
-			None keeps the legacy behaviour (only constant zero_points).
-			"dr3" and "dr4" apply the published recipes (see kalkayotl.Gaia).
+		Parameters
+		----------
+		file_data : str
+		    Path to the CSV file.
+		release : {None, "dr3", "dr4"}, default None
+		    Gaia data release of the input data. None keeps the legacy behaviour (only
+		    the constant ``zero_points`` are subtracted); "dr3" and "dr4" apply the
+		    published recipes (see :func:`kalkayotl.Gaia.apply_corrections`). For DR4
+		    the columns of the ``gaia_source`` table are expected.
+		release_args : dict, optional
+		    Overrides of the release defaults (see ``kalkayotl.Gaia.DEFAULT_ARGS``),
+		    e.g. ``{"inflation": {"parallax": 1.07, "pm": 1.3}}``.
+		zero_points : dict, optional
+		    Constant offsets subtracted from each observable, e.g.
+		    ``{"parallax": -0.017}``. Only with ``release=None``.
+		corr_func : str, optional
+		    Angular covariance function of the systematics: "Lindegren+2018",
+		    "Vasiliev+2019", "Lindegren+2020" or "Lindegren+2026". None uses the
+		    default of the release. Not used with ``indep_measures=True``.
+		sky_error_factor : float, default 1e6
+		    Factor multiplying the ra and dec uncertainties (3D and 6D). The sky
+		    positions are far more precise, in physical units, than the parallaxes, and
+		    without this inflation the chains can hardly move. Nearby systems need a
+		    larger factor (e.g. 1e7 for the beta Pictoris moving group).
+		*args, **kwargs
+		    Passed to :func:`pandas.read_csv`.
 
-		release_args (dict): Overrides of the release defaults (see kalkayotl.Gaia.DEFAULT_ARGS).
+		Raises
+		------
+		ValueError
+		    If required columns are missing, if ``zero_points`` are given together with
+		    a release, or if ``release_args`` are given without a release.
 
-		zero_points (dict): Constant offsets per observable. Only with release=None.
-
-		corr_func (string): Angular correlation function. None uses the release default.
-
-		sky_error_factor (float): Factor multiplying the ra and dec uncertainties.
-		(The arguments and the corrections applied are recorded in Run_configuration.json.)
-
-		Other arguments are passed to pandas.read_csv function
-
+		Notes
+		-----
+		The arguments and the corrections applied (with the number of sources affected
+		by each) are recorded in the ``load_data`` section of ``Run_configuration.json``.
 		"""
 		assert release in Gaia.RELEASES, "Error: release must be one of {0}".format(Gaia.RELEASES)
 
@@ -525,14 +596,39 @@ class Inference:
 				hyper_parameters,
 				parametrization,
 				):
-		'''
-		Set-up the model with the corresponding dimensions and data.
-		The prior is recorded in Run_configuration.json in three forms:
-			requested: the arguments as given,
-			resolved:  the values used, after the defaults, the data-driven values
-			           and the contents of input files are filled in,
-			statements: the prior as printed (e.g. loc [X] ~ Normal(...)).
-		'''
+		"""Defines the prior and builds the model.
+
+		Parameters
+		----------
+		prior : str
+		    Prior family of the sources: "Gaussian", "StudentT", "GMM" or "FGMM"
+		    (1D, 3D and 6D), or "Uniform" (1D).
+		parameters : dict
+		    Population parameters, e.g. ``{"location": None, "scale": None}``. None
+		    means that the parameter is inferred and a value that it is kept fixed.
+		    ``location``, ``scale`` and ``weights`` can also be given as the name of a
+		    statistics file from a previous run (see ``input_statistic`` of
+		    :class:`Inference`). In 6D, including ``kappa`` selects the constant
+		    velocity-field model, ``kappa`` and ``omega`` the linear one, and ``age``
+		    adds the kinematic age. "FGMM" needs ``field_scale``, the fixed size of
+		    the field component.
+		hyper_parameters : dict
+		    Priors of the inferred parameters, with the same keys as ``parameters``
+		    plus ``eta`` (LKJ concentration of the correlations). None uses the
+		    default prior of that parameter; a dictionary such as
+		    ``{"loc": [...], "scl": [...]}`` sets it.
+		parametrization : {"central", "non-central"}
+		    Parametrization of the model. "central" works better for constraining data
+		    sets (populous and nearby systems); mixture models accept only "central".
+
+		Notes
+		-----
+		The priors are printed and recorded in the ``setup`` section of
+		``Run_configuration.json`` in three forms: ``requested`` (the arguments as
+		given), ``resolved`` (the values used, after the defaults, the data-driven
+		location and the contents of input files are filled in) and ``statements``
+		(the printed lines, e.g. ``loc [X] ~ Normal(...)``).
+		"""
 		requested = {"prior":prior,
 					"parameters":deepcopy(parameters),
 					"hyper_parameters":deepcopy(hyper_parameters),
@@ -575,9 +671,8 @@ class Inference:
 				hyper_parameters,
 				parametrization,
 				):
-		'''
-		Set-up the model with the corresponding dimensions and data
-		'''
+		"""Body of :meth:`setup`: checks the parameters, fills in the defaults and builds the model.
+		"""
 
 		self.prior            = prior
 		self.parameters       = deepcopy(parameters)
@@ -1204,6 +1299,13 @@ class Inference:
 
 	def plot_pgm(self,file=None):
 
+		"""Draws the graph of the model (needs the graphviz package).
+
+		Parameters
+		----------
+		file : str, optional
+		    Output PNG file. Default: ``model_graph.png`` in ``dir_out``.
+		"""
 		file = file if file is not None else self.dir_out+"model_graph.png"
 		graph = pm.model_to_graphviz(self.Model)
 		graph.render(outfile=file,format="png")
@@ -1228,15 +1330,72 @@ class Inference:
 		nuts_sampler_kwargs=None,
 		random_seed=None,
 		on_mismatch="error"):
-		"""
-		Performs the MCMC run.
-		Arguments:
-		sample_iters (integer):    Number of MCMC iterations.
-		tuning_iters (integer):    Number of burning iterations.
-		on_mismatch (string):      What to do when existing Chains.nc, Prior.nc or
-		                           Initialization.pkl were made with a different
-		                           configuration (Run_configuration.json): "error" (default),
-		                           "warn" (reuse them) or "ignore" (no check).
+		"""Initialises and samples the posterior.
+
+		The starting points of the chains are drawn from a variational approximation
+		of the posterior, which is saved to ``Initialization.pkl``. The chains are then
+		sampled with NUTS and saved to ``Chains.nc``, and, if requested, the prior
+		predictive samples to ``Prior.nc``. Existing files in ``dir_out`` are reused
+		after checking that they were made with the same data, corrections and prior.
+
+		Parameters
+		----------
+		tuning_iters : int, default 2000
+		    Tuning iterations of each chain, discarded afterwards.
+		sample_iters : int, default 2000
+		    Posterior samples of each chain.
+		target_accept : float, default 0.6
+		    Target acceptance probability of NUTS. Increase it (e.g. to 0.9) to
+		    reduce divergences, at the cost of a longer run.
+		chains : int, default 2
+		    Number of chains (at least two to assess convergence).
+		cores : int, default 2
+		    Number of processes running the chains.
+		step_size : float, optional
+		    Initial step size of NUTS. Only used with ``nuts_sampler="pymc"``.
+		init_method : {"advi", "fullrank_advi", "svgd"}, default "advi"
+		    Variational method of the initialisation. "fullrank_advi" gives better
+		    starting points but may use too much memory with many sources.
+		init_iters : int, default 100000
+		    Maximum number of iterations of the initialisation.
+		init_absolute_tol, init_relative_tol : float, default 5e-3 and 1e-5
+		    Convergence tolerances of the initialisation.
+		init_refine : bool, default True
+		    If ``Initialization.pkl`` exists, continue its fit (True) or use it as it
+		    is (False).
+		init_tracker : bool, default True
+		    Track the mean and standard deviation of the parameters during the
+		    initialisation (plotted in ``Initialization.png``). Set it to False to
+		    save memory.
+		prior_predictive : bool, default False
+		    Also draw samples from the prior and save them to ``Prior.nc``; needed by
+		    :meth:`plot_prior_check`.
+		prior_iters : int, default 2000
+		    Number of prior samples.
+		progressbar : bool, default True
+		    Show the progress bars.
+		nuts_sampler : str, default "numpyro"
+		    NUTS implementation: "numpyro", "pymc", or another sampler accepted by
+		    :func:`pymc.sample` (e.g. "blackjax", "nutpie"). With "advi",
+		    "fullrank_advi" or "svgd" the samples are drawn from the variational
+		    approximation instead, refitted for ``tuning_iters`` iterations for each
+		    chain.
+		nuts_sampler_kwargs : dict, optional
+		    Extra options for the NumPyro sampler.
+		random_seed : int, optional
+		    Seed of the random number generator.
+		on_mismatch : {"error", "warn", "ignore"}, default "error"
+		    What to do when the existing ``Chains.nc``, ``Prior.nc`` or
+		    ``Initialization.pkl`` were made with a different configuration: stop
+		    with an error, reuse them (the differences are recorded under
+		    ``mismatch`` in ``Run_configuration.json``), or skip the check.
+
+		Notes
+		-----
+		If the initialisation failed, diverged or was stopped, delete
+		``Initialization.pkl``, otherwise the next run starts from it. If the sampler
+		settings differ from those of the existing chains, a note is printed and the
+		chains are kept.
 		"""
 		#------------- Record the run settings ----------------------------
 		assert "setup" in self.configuration, "Error: call setup() before run()"
@@ -1490,9 +1649,16 @@ class Inference:
 
 
 	def load_trace(self,file_chains=None):
-		'''
-		Loads a previously saved sampling of the model
-		'''
+		"""Loads the posterior (and prior) samples saved by :meth:`run`.
+
+		It must be called before the analysis methods. :meth:`load_data` and
+		:meth:`setup` must have been called with the same arguments as in the run.
+
+		Parameters
+		----------
+		file_chains : str, optional
+		    File with the chains. Default: ``Chains.nc`` in ``dir_out``.
+		"""
 
 		file_chains = self.file_chains if (file_chains is None) else file_chains
 
@@ -1661,8 +1827,10 @@ class Inference:
 		# sys.exit()
 
 	def convergence(self):
-		"""
-		Analyse the chains.		
+		"""Prints the convergence diagnostics of the chains.
+
+		For each variable it prints the mean Gelman-Rubin statistic (R-hat; values
+		close to 1 indicate convergence) and the mean effective sample size.
 		"""
 		print("Computing convergence statistics ...")
 		rhat  = az.rhat(self.ds_posterior)
@@ -1681,7 +1849,8 @@ class Inference:
 		# 	print("Chain {0}: {1:3.8f}".format(i,val))
 
 	def _trace_units(self,var_name,label):
-		"""Units of a trace panel, from its variable name and coordinate label."""
+		"""Units of a trace panel, from its variable name and coordinate label.
+		"""
 		if var_name.split("::")[-1] in ["kappa","omega","T"]:
 			return "$km\\,s^{-1}\\, pc^{-1}$"
 		if self.sampling_space != "physical":
@@ -1741,13 +1910,26 @@ class Inference:
 		hist_kwargs=None, 
 		trace_kwargs=None,
 		fontsize_title=16):
-		"""
-		This function plots the traces with ArviZ's plot_trace_dist.
-		Arguments:
-			divergences: mark the divergences (any value but False or None).
-			figsize, combined, compact: as in ArviZ.
-			lines, legend, plot_kwargs, hist_kwargs, trace_kwargs: kept for compatibility
-			with ArviZ 0.x scripts; ArviZ >= 1 has no equivalent, so they are ignored.
+		"""Plots the traces and distributions of the chains to ``Traces.pdf``.
+
+		Parameters
+		----------
+		file_plots : str, optional
+		    Output PDF file. Default: ``Traces.pdf`` in ``dir_out``.
+		IDs : list of str, optional
+		    Identifiers of sources whose traces are plotted. None plots only the
+		    population parameters.
+		divergences : str or bool, default "bottom"
+		    Mark the divergent transitions (any value except False or None).
+		figsize : tuple, optional
+		    Figure size.
+		combined, compact : bool, default False
+		    As in :func:`arviz.plot_trace_dist`.
+		fontsize_title : int, default 16
+		    Font size of the titles.
+		lines, legend, plot_kwargs, hist_kwargs, trace_kwargs
+		    Kept for compatibility with scripts written for ArviZ 0.x. ArviZ 1 has no
+		    equivalent, so they are ignored with a warning.
 		"""
 		if IDs is None and len(self.cluster_variables) == 0:
 			return
@@ -1801,8 +1983,19 @@ class Inference:
 		figsize=None,
 		chains=None
 		):
-		"""
-		This function plots the prior and posterior distributions (ArviZ plot_prior_posterior).
+		"""Plots the prior and posterior distributions of the population parameters to ``Prior_check.pdf``.
+
+		Needs the prior samples, i.e. :meth:`run` with ``prior_predictive=True``;
+		otherwise the plot is skipped with a warning.
+
+		Parameters
+		----------
+		file_plots : str, optional
+		    Output PDF file. Default: ``Prior_check.pdf`` in ``dir_out``.
+		figsize : tuple, optional
+		    Figure size.
+		chains : list of int, optional
+		    Chains of the posterior to use. Default: all.
 		"""
 
 		print("Plotting checks ...")
@@ -2224,8 +2417,39 @@ class Inference:
 		ticks={"minor":16,"major":8},
 		legend_bbox_to_anchor=(0.25, 0., 0.5, 0.5)
 		):
-		"""
-		This function plots the model.
+		"""Plots the sources and the model to ``Model.pdf`` (3D and 6D only).
+
+		The projections of the positions (and velocities) of the sources are shown
+		together with ``n_samples`` draws of the posterior model and, if the prior
+		samples exist, of the prior. In 6D models with a velocity field, the
+		velocities relative to the centre are also shown.
+
+		Parameters
+		----------
+		file_plots : str, optional
+		    Output PDF file. Default: ``Model.pdf`` in ``dir_out``.
+		figsize : tuple, optional
+		    Figure size.
+		n_samples : int, default 100
+		    Number of posterior draws plotted. It must not exceed the number of draws
+		    per chain.
+		chains : list of int, optional
+		    Chains to use. In mixture models, use a single chain (e.g. ``[0]``) to
+		    avoid label exchange between chains.
+		fontsize_title : int, default 16
+		    Font size of the titles.
+		labels : list of str
+		    Axis labels of the coordinates.
+		posterior_kwargs, prior_kwargs : dict
+		    Matplotlib options of the posterior and prior draws.
+		source_kwargs : dict
+		    Options of the sources: marker, colour, size, error bars and colour maps.
+		groups_kwargs : dict
+		    Colours (``"color"``) and names (``"mapper"``) of the mixture components.
+		ticks : dict
+		    Number of minor and major ticks.
+		legend_bbox_to_anchor : tuple
+		    Position of the legend.
 		"""
 		if self.D == 1:
 			print("Plot model valid only for 3D and 6D")
@@ -2552,19 +2776,34 @@ class Inference:
 
 	@staticmethod
 	def linear_velocity_field(T):
-		'''
-		Decomposes the samples of the linear velocity tensor T (v = v0 + T r,
-		T[i,j] = dv_i/dr_j, in m.s-1.pc-1) into three vectors:
-			kappa: expansion/contraction, the diagonal of T,
-			omega: rotation, half the curl of v (antisymmetric part of T),
-			gamma: shear, the symmetric off-diagonal part of T.
-		Arguments:
-			T (array of shape (n_samples,3,3)) samples of the tensor.
-		Returns:
-			dict of 1D arrays (one per sample) with the x,y,z components of
-			each vector, the mean expansion rate (trace/3), and the norms of
-			omega and gamma.
-		'''
+		r"""Decomposes samples of the velocity gradient tensor into expansion, rotation and shear.
+
+		With :math:`\mathbf{v} = \mathbf{v}_0 + T\,\mathbf{r}` and
+		:math:`T_{ij} = \partial v_i/\partial r_j`:
+
+		- expansion/contraction: :math:`\boldsymbol{\kappa} = (T_{xx}, T_{yy}, T_{zz})`;
+		- rotation, half the curl of the field:
+		  :math:`\omega_x = \tfrac{1}{2}(T_{zy} - T_{yz})`,
+		  :math:`\omega_y = \tfrac{1}{2}(T_{xz} - T_{zx})`,
+		  :math:`\omega_z = \tfrac{1}{2}(T_{yx} - T_{xy})`;
+		- shear, the symmetric off-diagonal terms:
+		  :math:`\gamma_x = \tfrac{1}{2}(T_{zy} + T_{yz})`,
+		  :math:`\gamma_y = \tfrac{1}{2}(T_{xz} + T_{zx})`,
+		  :math:`\gamma_z = \tfrac{1}{2}(T_{yx} + T_{xy})`.
+
+		Parameters
+		----------
+		T : array_like, shape (n_samples, 3, 3)
+		    Samples of the tensor, in m s-1 pc-1.
+
+		Returns
+		-------
+		dict of ndarray
+		    One array of length ``n_samples`` per quantity: the x, y and z components
+		    of kappa, omega and gamma, the mean expansion rate (trace of T divided by
+		    3), and the norms of omega and gamma. The keys carry the units, e.g.
+		    ``"omega_x [m.s-1.pc-1]"``.
+		"""
 		T = np.asarray(T)
 		assert T.ndim == 3 and T.shape[1:] == (3,3), "Error: T must have shape (n_samples,3,3)"
 
@@ -2599,14 +2838,35 @@ class Inference:
 	@staticmethod
 	def _summary(data,var_names=None,coords=None,stat_focus="mean",hdi_prob=0.95,
 		extend=True,kind=None,round_to=None):
-		"""
-		ArviZ >= 1.3 summary returning the ArviZ 0.x layout used by Kalkayotl's outputs:
-		columns mean, sd, hdi_2.5%, hdi_97.5% (for hdi_prob=0.95), mcse_mean, mcse_sd,
-		ess_bulk, ess_tail and r_hat, without rounding unless round_to is given.
-		Arguments:
-			data: Dataset, or dict of 1D arrays of samples.
-			stat_focus: "mean" or "median".
-			extend: include the diagnostics (as ArviZ 0.x extend=True), unless kind="stats".
+		"""Summary statistics in the column layout of ArviZ 0.x.
+
+		Wraps :func:`arviz.summary` (ArviZ >= 1.3) and returns the columns ``mean, sd,
+		hdi_<lo>%, hdi_<hi>%, mcse_mean, mcse_sd, ess_bulk, ess_tail, r_hat``, which
+		the statistics files have always had, without rounding unless ``round_to``
+		is given.
+
+		Parameters
+		----------
+		data : xarray.Dataset or dict of array_like
+		    Samples, as a Dataset or as a dictionary of 1D arrays.
+		var_names : list of str, optional
+		    Variables to summarise.
+		coords : dict, optional
+		    Coordinates to select.
+		stat_focus : {"mean", "median"}, default "mean"
+		    Central statistic.
+		hdi_prob : float, default 0.95
+		    Probability of the highest density interval.
+		extend : bool, default True
+		    Include the diagnostics (MCSE, ESS, R-hat), unless ``kind="stats"``.
+		kind : str, optional
+		    Kind of ArviZ summary.
+		round_to : int, optional
+		    Number of decimals.
+
+		Returns
+		-------
+		pandas.DataFrame
 		"""
 		if isinstance(data,dict):
 			data = xarray.Dataset({k:(("chain","draw"),np.asarray(v).reshape(1,-1))
@@ -2675,11 +2935,29 @@ class Inference:
 		n_samples=None,
 		stat_focus="mean",
 		save_probabilities=False):
-		'''
-		Saves the statistics to a csv file.
-		Arguments:
-		
-		'''
+		"""Computes the posterior statistics and saves them to CSV files.
+
+		Writes ``Sources_statistics.csv`` (sources), ``Cluster_statistics.csv``
+		(population parameters) and, for 6D models with a velocity field,
+		``Lindegren_velocity_statistics.csv`` and
+		``Linear_velocity_field_statistics.csv`` (see :meth:`linear_velocity_field`).
+		Each source is also assigned to a group (component) of the model.
+
+		Parameters
+		----------
+		hdi_prob : float, default 0.95
+		    Probability of the highest density intervals.
+		chains : list of int, optional
+		    Chains to use. Default: all. In mixture models, use a single chain (e.g.
+		    ``[0]``) to avoid label exchange between chains.
+		n_samples : int, optional
+		    Number of posterior samples used to classify the sources. Default: all.
+		stat_focus : {"mean", "median"}, default "mean"
+		    Central statistic of the summaries.
+		save_probabilities : bool, default False
+		    In mixture models, also save the probability of each source to belong to
+		    each component, to ``Sources_probabilities.csv``.
+		"""
 		print("Computing statistics ...")
 		
 		#--------- Coordinates ------------------------------------------
@@ -2828,12 +3106,16 @@ class Inference:
 		#-------------------------------------------------------------------
 
 	def save_samples(self,merge=True):
-		'''
-		Saves the chain samples to an h5 file.
-		Arguments:
-		dir_csv (string) Directory where to save the samples
-		merge:: True # Merge chains into single dimension
-		'''
+		"""Saves the posterior samples to ``Samples.h5``.
+
+		The HDF5 file has two groups: ``Cluster``, with one data set per population
+		parameter, and ``Sources``, with one data set per source identifier.
+
+		Parameters
+		----------
+		merge : bool, default True
+		    Merge the chains into a single dimension of samples.
+		"""
 		print("Saving samples ...")
 
 		#------- Get IDs -----------------------
@@ -2865,6 +3147,17 @@ class Inference:
 
 	def save_posterior_predictive(self,
 		file_chains=None):
+		"""Saves the posterior predictive samples of the observables.
+
+		Writes ``posterior_predictive.h5`` with the samples and
+		``posterior_predictive.csv`` with their mean and standard deviation (columns
+		with the suffix ``_error``) per source.
+
+		Parameters
+		----------
+		file_chains : str, optional
+		    File with the chains. Default: ``Chains.nc`` in ``dir_out``.
+		"""
 		var_name = str(self.D)+"D::true"
 
 		file_chains = self.file_chains if (file_chains is None) else file_chains
@@ -2910,6 +3203,32 @@ class Inference:
 		print_progress=False,
 		plot=False):
 
+		"""Estimates the Bayesian evidence of the prior with nested sampling (1D only).
+
+		Writes ``Evidence.csv`` (and ``Evidence.pdf`` with ``plot=True``).
+
+		Parameters
+		----------
+		N_samples : int, optional
+		    Number of sources used. Default: all.
+		M_samples : int, default 1000
+		    Number of samples of the likelihood integral of each source.
+		dlogz : float, default 1.0
+		    Stopping criterion of the nested sampling.
+		nlive : int, optional
+		    Number of live points.
+		quantiles : list of float, default [0.05, 0.95]
+		    Quantiles of the summary of the parameters.
+		print_progress : bool, default False
+		    Print the progress of the sampler.
+		plot : bool, default False
+		    Plot the results.
+
+		Warnings
+		--------
+		This method belongs to the 1D version and is not maintained: its import of
+		the ``Evidence1D`` class is disabled in the current version.
+		"""
 		assert self.D == 1, "Evidence is only implemented for dimension 1."
 
 		#------ Add media to quantiles ---------------

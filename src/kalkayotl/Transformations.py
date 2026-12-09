@@ -10,26 +10,26 @@ Copyright (c) 2012-2019 Anthony Brown, Gaia Data Processing and Analysis Consort
 
 #--------------------------- Rotation from Galactic to ICRS --------------------------------
 def elementary_rotation_matrix(axis, rotationAngle):
-		"""
-		Construct an elementary rotation matrix describing a rotation around the x, y, or
-		z-axis.
+		"""Elementary rotation matrix about the x, y or z axis.
+
+		From PyGaia (A. Brown).
+
 		Parameters
 		----------
-		axis : str
-				Axis around which to rotate ("x", "X", "y", "Y", "z", or "Z")
+		axis : {"x", "y", "z"}
+		    Axis of the rotation (case insensitive).
 		rotationAngle : float
-				The rotation angle in radians
+		    Rotation angle in radians.
+
 		Returns
 		-------
-		rmat : array
-				The rotation matrix
+		ndarray, shape (3, 3)
+		    The rotation matrix.
+
 		Raises
 		------
 		ValueError
-				If an unsupported rotation axis string is supplied.
-		Examples
-		--------
-		>>> rotmat = elementaryRotationMatrix("y", np.pi/6.0)
+		    If the axis is not x, y or z.
 		"""
 		if axis.upper() == "X":
 				return np.array(
@@ -107,29 +107,37 @@ _rotationMatrixGalacticToIcrs = np.transpose(_rotationMatrixIcrsToGalactic)
 
 ################################ TRANSFORMATIONS #####################
 def Iden(x):
+	"""Identity transformation (1D models sampled in the observed space).
+	"""
 	return x
 
 def pc2mas(x):
+	"""Distance in pc to parallax in mas (1000/x).
+	"""
 	return 1.e3/x
 
 def mas2pc(x):
+	"""Parallax in mas to distance in pc (1000/x).
+	"""
 	return 1.e3/x
 
 def np_normalTriad(phi, theta):
-	"""
-	Calculate the so-called normal triad [p, q, r] which is associated with a spherical coordinate system .
-	The three vectors are:
-	p - The unit tangent vector in the direction of increasing longitudinal angle phi.
-	q - The unit tangent vector in the direction of increasing latitudinal angle theta.
-	r - The unit vector toward the point (phi, theta).
+	"""Normal triad [p, q, r] of a spherical coordinate system (NumPy version).
+
+	p is the unit vector in the direction of increasing longitude, q in the
+	direction of increasing latitude, and r points towards (phi, theta).
+
 	Parameters
 	----------
-	phi   - longitude-like angle (e.g., right ascension, ecliptic longitude) in radians
-	theta - latitide-like angle (e.g., declination, ecliptic latitude) in radians
-	
+	phi : array_like
+	    Longitude-like angle (e.g. right ascension) in radians.
+	theta : array_like
+	    Latitude-like angle (e.g. declination) in radians.
+
 	Returns
 	-------
-	The normal triad as the vectors p, q, r
+	p, q, r : ndarray, shape (3, n)
+	    The three unit vectors.
 	"""
 	sphi   = np.sin(phi)
 	stheta = np.sin(theta)
@@ -141,20 +149,22 @@ def np_normalTriad(phi, theta):
 	return p, q, r
 
 def normalTriad(phi, theta):
-	"""
-	Calculate the so-called normal triad [p, q, r] which is associated with a spherical coordinate system .
-	The three vectors are:
-	p - The unit tangent vector in the direction of increasing longitudinal angle phi.
-	q - The unit tangent vector in the direction of increasing latitudinal angle theta.
-	r - The unit vector toward the point (phi, theta).
+	"""Normal triad [p, q, r] of a spherical coordinate system (PyTensor version).
+
+	p is the unit vector in the direction of increasing longitude, q in the
+	direction of increasing latitude, and r points towards (phi, theta).
+
 	Parameters
 	----------
-	phi   - longitude-like angle (e.g., right ascension, ecliptic longitude) in radians
-	theta - latitide-like angle (e.g., declination, ecliptic latitude) in radians
+	phi : TensorVariable
+	    Longitude-like angle (e.g. right ascension) in radians.
+	theta : TensorVariable
+	    Latitude-like angle (e.g. declination) in radians.
 
 	Returns
 	-------
-	The normal triad as the vectors p, q, r
+	p, q, r : TensorVariable, shape (n, 3)
+	    The three unit vectors.
 	"""
 	zeros  = pt.zeros_like(phi)
 	sphi   = pt.sin(phi)
@@ -171,23 +181,17 @@ def normalTriad(phi, theta):
 
 #====================================== 3D ==============================================================
 def np_radecplx_to_icrs_xyz(a):
-	"""
-	Convert R.A., Dec. and Parallax to ICRS Cartesian coordinates. The input must be a n x 3 numpy array.
-	Note that the angle coordinates follow the astronomical convention of using elevation (declination,
-	latitude) rather than its complement (pi/2-elevation), where the latter is commonly used in the
-	mathematical treatment of spherical coordinates.
+	"""Right ascension, declination and parallax to ICRS Cartesian positions (NumPy).
 
 	Parameters
 	----------
-	n x 3 array with
-	ra  - R.A. in degrees
-	dec - Dec. in degrees
-	plx - Parallax in mas
+	a : ndarray, shape (n, 3)
+	    ra and dec (degrees) and parallax (mas).
 
 	Returns
 	-------
-	n x 3 array with:
-	The ICRS Cartesian array of components x, y, z in pc
+	ndarray, shape (n, 3)
+	    ICRS Cartesian positions x, y, z in pc.
 	"""
 
 	phi   = np.deg2rad(a[:,0])
@@ -204,23 +208,17 @@ def np_radecplx_to_icrs_xyz(a):
 	return b
 
 def np_radecplx_to_galactic_xyz(a):
-	"""
-	Convert R.A., Dec. and Parallax to Galactic Cartesian coordinates. The input must be a n x 3 numpy array.
-	Note that the angle coordinates follow the astronomical convention of using elevation (declination,
-	latitude) rather than its complement (pi/2-elevation), where the latter is commonly used in the
-	mathematical treatment of spherical coordinates.
+	"""Right ascension, declination and parallax to Galactic Cartesian positions (NumPy).
 
 	Parameters
 	----------
-	n x 3 array with
-	ra  - R.A. in degrees
-	dec - Dec. in degrees
-	plx - Parallax in mas
+	a : ndarray, shape (n, 3)
+	    ra and dec (degrees) and parallax (mas).
 
 	Returns
 	-------
-	n x 3 array with:
-	The Galactic Cartesian array of components x, y, z in pc
+	ndarray, shape (n, 3)
+	    Galactic Cartesian positions x, y, z in pc.
 	"""
 
 	icrs_xyz = np_radecplx_to_icrs_xyz(a)
@@ -230,23 +228,20 @@ def np_radecplx_to_galactic_xyz(a):
 	return gala_xyz
 
 def icrs_xyz_to_radecplx(a):
-	"""
-	Convert ICRS Cartesian R.A., Dec. and parallax. The input is a 3-dimensional numpy array.
-	Note that the angle coordinates follow the astronomical convention of using elevation (declination,
-	latitude) rather than its complement (pi/2-elevation), which is commonly used in the mathematical
-	treatment of spherical coordinates.
+	"""ICRS Cartesian positions to right ascension, declination and parallax (PyTensor).
+
+	This is the forward model of the 3D models in the ICRS frame.
+
 	Parameters
 	----------
+	a : TensorVariable, shape (n, 3)
+	    ICRS Cartesian positions x, y, z in pc.
 
-	x - ICRS Cartesian vector component along the X-axis (pc)
-	y - ICRS Cartesian vector component along the Y-axis (pc)
-	z - ICRS Cartesian vector component along the Z-axis (pc)
 	Returns
 	-------
-
-	The spherical coordinates R.A. (deg), Dec. (deg) and parallax (mas)
-
-	NOTE THAT THE LONGITUDE ANGLE IS BETWEEN 0 AND +2PI. FOR r=0 AN EXCEPTION IS RAISED.
+	TensorVariable, shape (n, 3)
+	    ra and dec (degrees) and parallax (mas). The right ascension is in
+	    [0, 360) degrees.
 	"""
 	x = a[:,0]
 	y = a[:,1]
@@ -272,22 +267,20 @@ def icrs_xyz_to_radecplx(a):
 	return radecplx
 
 def galactic_xyz_to_radecplx(xyz):
-	"""
-	Convert Galactic XYZ Cartesian to RA, Dec, and Parallax. The input is a 3-dimensional numpy array.
-	Note that the angle coordinates follow the astronomical convention of using elevation (declination,
-	latitude) rather than its complement (pi/2-elevation), which is commonly used in the mathematical
-	treatment of spherical coordinates.
+	"""Galactic Cartesian positions to right ascension, declination and parallax (PyTensor).
+
+	This is the forward model of the 3D models in the Galactic frame.
+
 	Parameters
 	----------
-	x - Galactic Cartesian vector component along the X-axis (pc)
-	y - Galactic Cartesian vector component along the Y-axis (pc)
-	z - Galactic Cartesian vector component along the Z-axis (pc)
+	xyz : TensorVariable, shape (n, 3)
+	    Galactic Cartesian positions x, y, z in pc.
 
 	Returns
 	-------
-	Array with the spherical coordinates R.A. (degrees), Dec. (degrees) and parallax (mas)
-
-	NOTE THAT THE LONGITUDE ANGLE IS BETWEEN 0 AND +2PI.
+	TensorVariable, shape (n, 3)
+	    ra and dec (degrees) and parallax (mas). The right ascension is in
+	    [0, 360) degrees.
 	"""
 	icrs_xyz = pt.dot(_rotationMatrixGalacticToIcrs, xyz.T).T
 
@@ -299,6 +292,23 @@ def galactic_xyz_to_radecplx(xyz):
 
 #==================================== 6D =========================================================
 def astrometry_and_rv_to_phase_space(X,reference_system="ICRS"):
+	"""Astrometry and radial velocity to Cartesian phase space, in the ICRS or Galactic frame (NumPy).
+
+	Parameters
+	----------
+	X : ndarray, shape (n, 6)
+	    Astrometry and radial velocity, one row per source: ra and dec
+	    (degrees), parallax (mas), pmra (proper motion in right ascension,
+	    multiplied by cos(dec)) and pmdec (mas/yr), and radial velocity (km/s).
+	reference_system : {"ICRS", "Galactic"}, default "ICRS"
+	    Frame of the output.
+
+	Returns
+	-------
+	ndarray, shape (n, 6)
+	    Positions x, y, z (pc) and velocities (km/s), barycentric, one row
+	    per source.
+	"""
 	if reference_system == "ICRS":
 		Y = np_astrometry_and_rv_to_icrs_xyzuvw(X)
 	elif reference_system == "Galactic":
@@ -309,41 +319,30 @@ def astrometry_and_rv_to_phase_space(X,reference_system="ICRS"):
 	return Y
 
 def np_astrometry_and_rv_to_icrs_xyzuvw(X):
-	"""
-	From the input astrometric plus radial velocity parameters calculate the phase space coordinates. 
-	The output phase space coordinates represent ICRS barycentric positions and velocities.
-	This function has no mechanism to deal with units. The code is set up such that for input astrometry
-	R.A. and Dec. are in degrees, parallaxes and proper motions in mas and mas/yr, and radial velocities in km/s, 
-	the phase space coordinates are in pc and km/s. 
-	Only positive parallaxes are accepted, an exception is thrown if this condition is not met.
-	
-	NOTE that the doppler factor k=1/(1-vrad/c) is NOT used in the calculations. This is not a problem for
-	sources moving at typical velocities of Galactic stars.
+	"""Astrometry and radial velocity to ICRS Cartesian phase space (NumPy).
 
-	THIS FUNCTION SHOULD NOT BE USED WHEN THE PARALLAXES HAVE RELATIVE ERRORS LARGER THAN ABOUT 20 PER CENT
-	(see http://arxiv.org/abs/1507.02105 for example). For astrometric data with relatively large parallax
-	errors you should consider doing your analysis in the data space and use forward modelling of some
-	kind.
+	From PyGaia (A. Brown).
 
 	Parameters
 	----------
-	n x 6 array with
-	ra       - The R.A. of the source (degrees).
-	dec      - The Dec. of the source (degrees).
-	parallax - The parallax of the source (in mas)
-	murastar - The proper motion in the R.A., multiplied by cos(theta) (mas/yr)
-	mudec    - The proper motion in the Dec. (mas/yr)
-	vrad     - The radial velocity (km/s)
+	X : ndarray, shape (n, 6)
+	    Astrometry and radial velocity, one row per source: ra and dec
+	    (degrees), parallax (mas), pmra (proper motion in right ascension,
+	    multiplied by cos(dec)) and pmdec (mas/yr), and radial velocity (km/s).
 
 	Returns
 	-------
-	n x 6 array with 
-	x  - The x component of the ICRS barycentric position vector (in pc).
-	y  - The y component of the ICRS barycentric position vector (in pc).
-	z  - The z component of the ICRS barycentric position vector (in pc).
-	vx - The x component of the ICRS barycentric velocity vector (in km/s).
-	vy - The y component of the ICRS barycentric velocity vector (in km/s).
-	vz - The z component of the ICRS barycentric velocity vector (in km/s).
+	ndarray, shape (n, 6)
+	    Positions x, y, z (pc) and velocities (km/s), barycentric, one row
+	    per source.
+
+	Notes
+	-----
+	The Doppler factor k = 1/(1 - v_rad/c) is not used, which is adequate for the
+	velocities of Galactic stars. Only positive parallaxes are valid. Inverting
+	the parallax is biased when the relative parallax uncertainty exceeds about
+	20 per cent; Kalkayotl uses these functions to initialise the model, while the
+	inference itself forward-models the observables.
 	"""
 	Y = np.zeros_like(X)
 
@@ -386,43 +385,28 @@ def np_astrometry_and_rv_to_icrs_xyzuvw(X):
 	return Y
 
 def np_astrometry_and_rv_to_galactic_xyzuvw(X):
-	"""
-	From the input astrometric plus radial velocity parameters calculate the 
-	phase space coordinates. The output phase space coordinates represent 
-	ICRS barycentric positions and velocities. This function has no mechanism to deal with units. 
-	The code is set up such that for input astrometry R.A. and Dec. are in degrees, 
-	parallaxes and proper motions in mas and mas/yr, and radial velocities in km/s, 
-	the phase space coordinates are in pc and km/s. 
-	
-	Only positive parallaxes are accepted, an exception is thrown if this condition is not met.
-	
-	NOTE that the doppler factor k=1/(1-vrad/c) is NOT used in the calculations. This is not a problem for
-	sources moving at typical velocities of Galactic stars.
-
-	THIS FUNCTION SHOULD NOT BE USED WHEN THE PARALLAXES HAVE RELATIVE ERRORS LARGER THAN ABOUT 20 PER CENT
-	(see http://arxiv.org/abs/1507.02105 for example). For astrometric data with relatively large parallax
-	errors you should consider doing your analysis in the data space and use forward modelling of some
-	kind.
+	"""Astrometry and radial velocity to Galactic Cartesian phase space (NumPy).
 
 	Parameters
 	----------
-	n x 6 array with
-	ra       - The R.A. of the source (degrees).
-	dec      - The Dec. of the source (degrees).
-	parallax - The parallax of the source (in mas)
-	murastar - The proper motion in the R.A., multiplied by cos(theta) (mas/yr)
-	mudec    - The proper motion in the Dec. (mas/yr)
-	vrad     - The radial velocity (km/s)
+	X : ndarray, shape (n, 6)
+	    Astrometry and radial velocity, one row per source: ra and dec
+	    (degrees), parallax (mas), pmra (proper motion in right ascension,
+	    multiplied by cos(dec)) and pmdec (mas/yr), and radial velocity (km/s).
 
 	Returns
 	-------
-	n x 6 array with 
-	x  - The x component of the Galactic barycentric position vector (in pc).
-	y  - The y component of the Galactic barycentric position vector (in pc).
-	z  - The z component of the Galactic barycentric position vector (in pc).
-	vx - The x component of the Galactic barycentric velocity vector (in km/s).
-	vy - The y component of the Galactic barycentric velocity vector (in km/s).
-	vz - The z component of the Galactic barycentric velocity vector (in km/s).
+	ndarray, shape (n, 6)
+	    Positions x, y, z (pc) and velocities (km/s), barycentric, one row
+	    per source.
+
+	Notes
+	-----
+	The Doppler factor k = 1/(1 - v_rad/c) is not used, which is adequate for the
+	velocities of Galactic stars. Only positive parallaxes are valid. Inverting
+	the parallax is biased when the relative parallax uncertainty exceeds about
+	20 per cent; Kalkayotl uses these functions to initialise the model, while the
+	inference itself forward-models the observables.
 	"""
 	icrs_xyzuvw = np_astrometry_and_rv_to_icrs_xyzuvw(X)
 	gala_xyzuvw = np_icrs_xyzuvw_to_galactic_xyzuvw(icrs_xyzuvw)
@@ -430,17 +414,17 @@ def np_astrometry_and_rv_to_galactic_xyzuvw(X):
 	return gala_xyzuvw
 
 def np_icrs_xyzuvw_to_galactic_xyzuvw(v):
-	"""
-	Rotate ICRS Cartesian coordinates to Galactic Cartesian.
-	The input is a 6D x n numpy array. 
+	"""Rotates ICRS Cartesian positions and velocities to the Galactic frame (NumPy).
 
 	Parameters
 	----------
-	v : 6 x n array in original reference system.
+	v : ndarray, shape (n, 6)
+	    ICRS positions (pc) and velocities (km/s).
 
 	Returns
 	-------
-	vrot : 6 x n array after rotation
+	ndarray, shape (n, 6)
+	    Galactic positions and velocities.
 	"""
 
 	xyz = np.dot(_rotationMatrixIcrsToGalactic, v[:,:3].T).T
@@ -450,17 +434,17 @@ def np_icrs_xyzuvw_to_galactic_xyzuvw(v):
 	return gala
 
 def np_galactic_xyzuvw_to_icrs_xyzuvw(v):
-	"""
-	Rotate Galactic Cartesian coordinates to ICRS Cartesian.
-	The input is a 6D x n numpy array. 
+	"""Rotates Galactic Cartesian positions and velocities to the ICRS frame (NumPy).
 
 	Parameters
 	----------
-	v : 6 x n array in original reference system.
+	v : ndarray, shape (n, 6)
+	    Galactic positions (pc) and velocities (km/s).
 
 	Returns
 	-------
-	vrot : 6 x n array after rotation
+	ndarray, shape (n, 6)
+	    ICRS positions and velocities.
 	"""
 
 	xyz = np.dot(_rotationMatrixGalacticToIcrs, v[:,:3].T).T
@@ -471,37 +455,26 @@ def np_galactic_xyzuvw_to_icrs_xyzuvw(v):
 
 
 def icrs_xyzuvw_to_astrometry_and_rv(a):
-	"""
-	From the given phase space coordinates calculate the astrometry and radial
-	velocity. The phase space coordinates are assumed to represent 
-	ICRS barycentric (i.e. centred on the Sun) positions and velocities. 
-	This function has no mechanism to deal with units. 
-	The velocity units are always assumed to be km/s, and the code is set up 
-	such that for positions in pc, the return units for the astrometry are:
-	deg, deg, mas, mas/yr and km/s.
+	"""ICRS Cartesian phase space to astrometry and radial velocity (PyTensor).
 
-	NOTE: The doppler factor k=1/(1-vrad/c) is NOT used in the calculations. 
-	This is not a problem for sources moving at typical velocities of Galactic stars.
+	This is the forward model of the 6D models in the ICRS frame. From PyGaia
+	(A. Brown).
 
 	Parameters
 	----------
-	N x 6 array with:
-	x -  The x component of the ICRS barycentric position vector (in pc).
-	y -  The y component of the ICRS barycentric position vector (in pc).
-	z -  The z component of the ICRS barycentric position vector (in pc).
-	vx - The x component of the ICRS barycentric velocity vector (in km/s).
-	vy - The y component of the ICRS barycentric velocity vector (in km/s).
-	vz - The z component of the ICRS barycentric velocity vector (in km/s).
+	a : TensorVariable, shape (n, 6)
+	    ICRS barycentric positions (pc) and velocities (km/s).
 
 	Returns
 	-------
-	N x 6 array with:
-	ra       - The R.A. of the source (degrees).
-	dec      - The Dec. of the source (degrees).
-	parallax - The parallax of the source (mas)
-	mu_alpha - The proper motion in the R.A., multiplied by cos(theta) (mas/yr)
-	mu_delta - The proper motion in the Dec. (mas/yr)
-	vrad     - The radial velocity (km/s)
+	TensorVariable, shape (n, 6)
+	    ra and dec (degrees; ra in [0, 360)), parallax (mas), pmra (multiplied
+	    by cos(dec)) and pmdec (mas/yr), and radial velocity (km/s).
+
+	Notes
+	-----
+	The Doppler factor k = 1/(1 - v_rad/c) is not used, which is adequate for the
+	velocities of Galactic stars.
 	"""
 
 	x  = a[:,0]
@@ -533,19 +506,20 @@ def icrs_xyzuvw_to_astrometry_and_rv(a):
 
 
 def galactic_xyzuvw_to_astrometry_and_rv(v):
-	"""
-	Transform Galactic Cartesian phase space coordinates to 
-	astrometry and radial velocity.
-	The input is a 6D x n tensor. 
+	"""Galactic Cartesian phase space to astrometry and radial velocity (PyTensor).
+
+	This is the forward model of the 6D models in the Galactic frame.
 
 	Parameters
 	----------
-	v : 6 x n array in Galactic cartesian reference system.
+	v : TensorVariable, shape (n, 6)
+	    Galactic barycentric positions (pc) and velocities (km/s).
 
 	Returns
 	-------
-	v : 6 x n arraywith ra (deg), dec (deg), parallax (mas)
-	    mu_ra (mas/yr), mu_dec (mas/yr), and radial vel (km/s)
+	TensorVariable, shape (n, 6)
+	    ra and dec (degrees; ra in [0, 360)), parallax (mas), pmra (multiplied
+	    by cos(dec)) and pmdec (mas/yr), and radial velocity (km/s).
 	"""
 
 	xyz = pt.dot(_rotationMatrixGalacticToIcrs, v[:,:3].T).T
@@ -559,6 +533,8 @@ def galactic_xyzuvw_to_astrometry_and_rv(v):
 ###################################################### TEST #############################################
 
 def test_3D(stars):
+	"""Compares the 3D transformations with PyGaia (needs the pygaia package).
+	"""
 	from pygaia.astrometry.vectorastrometry import cartesian_to_spherical,spherical_to_cartesian
 	from pygaia.astrometry.coordinates import CoordinateTransformation
 	from pygaia.astrometry.coordinates import Transformations 
@@ -605,6 +581,8 @@ def test_3D(stars):
 
 
 def test_6D(stars):
+	"""Compares the 6D transformations with PyGaia (needs the pygaia package).
+	"""
 	from pygaia.astrometry.vectorastrometry import astrometry_to_phase_space,phase_space_to_astrometry
 	from pygaia.astrometry.coordinates import CoordinateTransformation
 	from pygaia.astrometry.coordinates import Transformations 
@@ -682,6 +660,8 @@ def test_6D(stars):
 
 def test_Rotation(stars):
 	
+	"""Compares the ICRS-Galactic rotations with PyGaia (needs the pygaia package).
+	"""
 	import pygaia.astrometry.vectorastrometry as vecast
 	from pygaia.astrometry.coordinates import CoordinateTransformation
 	from pygaia.astrometry.coordinates import Transformations   

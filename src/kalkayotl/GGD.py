@@ -15,6 +15,11 @@ from pymc.distributions.shape_utils import rv_size_is_none
 #------------------------------------------------------------
 
 class GeneralizedGammaRV(RandomVariable):
+	"""PyTensor random variable of the generalized gamma distribution.
+
+	Draws with :data:`scipy.stats.gengamma` (shape parameters a = d/p and c = p).
+	Used by :class:`GeneralizedGamma`.
+	"""
 	name: str = "GeneralizedGamma"
 
 	# Core signature: four scalar parameters (loc, scale, d, p) -> scalar draw.
@@ -48,6 +53,8 @@ class GeneralizedGammaRV(RandomVariable):
 		p: np.ndarray,
 		size: Tuple[int, ...],
 	) -> np.ndarray:
+		"""Draws samples with :data:`scipy.stats.gengamma`.
+		"""
 		sample = st.gengamma.rvs(loc=loc,scale=scale, a=d/p, c=p, random_state=rng, size=size)
 		# sample = sample[np.where(sample>0.0)[0]][:size]
 		# assert sample.shape[0] == size,"Error in sample size!"
@@ -59,35 +66,34 @@ gengamma = GeneralizedGammaRV()
 
 # Subclassing `PositiveContinuous` will dispatch a default `log` transformation
 class GeneralizedGamma(PositiveContinuous):
-	R"""
-	Generalized Gamma Distribution, PDF looks like
-	.. math::
-	   GGD(x \mid L, \alpha, \beta) =
-				   \frac{1}{\Gamma(\frac{\beta+1}{\alpha})}
-				   \frac{\alpha}{L^{\beta+1}}
-		   x^\beta}
-		   \exp\left(-(\frac{x}{L})^\beta\right)
+	r"""Generalized gamma distribution (Stacy 1962), shifted by ``loc``.
 
-	.. note::
-	   See Bailer-Jones et al. (2021) for details.
-	   
-	========  ==========================================
-	Support   :math:`x \in [0, \infty)`
-	========  ==========================================
+	.. math::
+
+	   f(x \mid \ell, a, d, p) = \frac{p}{a^{d}\,\Gamma(d/p)}\,
+	   (x-\ell)^{d-1} \exp\left[-\left(\frac{x-\ell}{a}\right)^{p}\right],
+	   \qquad x > \ell,
+
+	where :math:`\ell` is ``loc``, :math:`a` is ``scale``, and :math:`d` and
+	:math:`p` are shape parameters. It is the age prior of
+	:class:`kalkayotl.Models.Model6D_age`.
+
 	Parameters
 	----------
-	L : float
-		Scale parameter :math:`L` (``L`` > 0) .
-	alpha : float
-		Additional scale parameter, alpha > 0
-	beta : float
-		Additional scale parameter, beta > -1. The EDSD is a special case of GDD with alpha=1.0, beta=2.0
+	loc : float
+	    Location (lower limit of the support).
+	scale : float
+	    Scale, > 0.
+	d, p : float
+	    Shape parameters, > 0. They correspond to a = d/p and c = p of
+	    :data:`scipy.stats.gengamma`.
 
 	Examples
 	--------
-	.. code-block:: python
-		with pm.Model():
-			x = pm.GGD('x', scale=1000, alpha=1.0, beta=2.0)
+	>>> import pymc as pm
+	>>> from kalkayotl.GGD import GeneralizedGamma
+	>>> with pm.Model():
+	...     age = GeneralizedGamma("age", loc=0.0, scale=20.0, d=11.0, p=10.0)
 	"""
 
 	# This will be used by the metaclass `DistributionMeta` to dispatch the
@@ -98,6 +104,8 @@ class GeneralizedGamma(PositiveContinuous):
 	# We pass the standard parametrizations to super().dist
 	@classmethod
 	def dist(cls, loc=None, scale=None, d=None, p=None, a=None, c=None, **kwargs):
+		"""Creates the distribution from (loc, scale, d, p).
+		"""
 		loc   = pt.as_tensor_variable(loc)
 		scale = pt.as_tensor_variable(scale)
 		if c is not None and p is not None:
@@ -119,6 +127,8 @@ class GeneralizedGamma(PositiveContinuous):
 	# the variable, given the implicit `rv`, `size` and `param1` ... `paramN`.
 	# This is typically a "representative" point such as the the mean or mode.
 	def moment(rv, size, loc, scale, d, p):
+		"""Starting point of the sampler: the mode, loc + scale ((d - 1)/p)^(1/p).
+		"""
 		moment,_ = pt.broadcast_arrays(loc+scale*((d-1)/p)**(1/p),d)
 		if not rv_size_is_none(size):
 			moment = pt.full(size, moment)
@@ -127,6 +137,8 @@ class GeneralizedGamma(PositiveContinuous):
 	# Logp returns a symbolic expression for the elementwise log-pdf or log-pmf evaluation
 	# of the variable given the `value` of the variable and the parameters `param1` ... `paramN`.
 	def logp(value, loc, scale, d, p):
+		"""Logarithm of the probability density.
+		"""
 		y    = (value-loc)
 		fac1 = -pt.log(pt.gamma(d/p))
 		fac2 = pt.log(p)
@@ -155,6 +167,8 @@ class GeneralizedGamma(PositiveContinuous):
 	# logcdf works the same way as logp. For bounded variables, it is expected to return
 	# `-inf` for values below the domain start and `0` for values above the domain end.
 	def logcdf(value, loc, scale, d, p):
+		"""Logarithm of the cumulative distribution function.
+		"""
 		y = (value-loc)
 		fac1 = -pt.log(pt.gamma(d/p))
 		fac2 = pt.log(pt.gammal(d/p,pt.power(y/scale, p)))

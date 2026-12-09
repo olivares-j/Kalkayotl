@@ -3,6 +3,19 @@ import numpy as np
 import scipy.stats as st
 
 def my_mode(sample):
+	"""Mode of a sample, from a Gaussian kernel density estimate.
+
+	Parameters
+	----------
+	sample : ndarray
+	    Sample values (flattened).
+
+	Returns
+	-------
+	float
+	    Position of the maximum of the density on a grid of 1000 points between
+	    the minimum and maximum of the sample; NaN if the estimate fails.
+	"""
 	mins,maxs = np.min(sample),np.max(sample)
 	x         = np.linspace(mins,maxs,num=1000)
 	try:
@@ -13,6 +26,23 @@ def my_mode(sample):
 	return ctr
 
 def get_principal(sigma,idx):
+	"""Semi-axes and orientation of the ellipse of a 2D covariance.
+
+	Parameters
+	----------
+	sigma : ndarray, shape (D, D)
+	    Covariance matrix.
+	idx : sequence of two int
+	    Indices of the two coordinates.
+
+	Returns
+	-------
+	width, height : float
+	    Square roots of the larger and smaller eigenvalues of the 2x2 covariance
+	    (the 1-sigma semi-axes).
+	angle : float
+	    Orientation of the major axis, in degrees.
+	"""
 	sd_x   = np.sqrt(sigma[idx[0],idx[0]])
 	sd_y   = np.sqrt(sigma[idx[1],idx[1]])
 	rho_xy = sigma[idx[0],idx[1]]/(sd_x*sd_y)
@@ -33,6 +63,18 @@ def get_principal(sigma,idx):
 
 def AngularSeparation(a):
 
+	"""Matrix of angular separations between sources.
+
+	Parameters
+	----------
+	a : ndarray, shape (N, 2)
+	    Right ascensions and declinations, in degrees.
+
+	Returns
+	-------
+	ndarray, shape (N, N)
+	    Angular separations in degrees (zero on the diagonal).
+	"""
 	ra  = np.deg2rad(a[:,0])
 	dec = np.deg2rad(a[:,1])
 
@@ -49,9 +91,18 @@ def AngularSeparation(a):
 	return A
 
 def circmean_deg(x):
-	'''
-	Circular mean of angles in degrees. Returns a value in (-180,180].
-	'''
+	"""Circular mean of angles in degrees.
+
+	Parameters
+	----------
+	x : array_like
+	    Angles in degrees.
+
+	Returns
+	-------
+	float
+	    Mean angle in degrees, in (-180, 180].
+	"""
 	r = np.deg2rad(np.asarray(x,dtype=float))
 	return np.rad2deg(np.arctan2(np.mean(np.sin(r)),np.mean(np.cos(r))))
 

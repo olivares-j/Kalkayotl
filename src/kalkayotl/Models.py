@@ -33,6 +33,13 @@ from kalkayotl.GGD import GeneralizedGamma
 # "IndexError: only integers, slices ...". Reproduced in PyMC 5.28.5 and 6.4.0.
 # Converting the input to a tensor first is harmless when the bug is fixed.
 def _patch_cholesky_cov_packed():
+	"""Works around a PyMC bug in ``CholeskyCovPacked`` (applied once, at import).
+
+	``CholeskyCovPacked.backward`` and ``.forward`` index their input with a
+	symbolic tensor, which raises an IndexError when the initial values (e.g. from
+	ADVI) are NumPy arrays. The patch converts the input to a tensor first, which
+	is harmless once the bug is fixed in PyMC. Reproduced in PyMC 5.28.5 and 6.4.0.
+	"""
 	from pymc.distributions import transforms as _transforms
 	cls = getattr(_transforms,"CholeskyCovPacked",None)
 	if cls is None or getattr(cls,"_kalkayotl_patched",False):
@@ -60,9 +67,51 @@ _patch_cholesky_cov_packed()
 
 ################################## Model 1D ####################################
 class Model1D(Model):
-	'''
-	Model to infer the distance of a series of stars
-	'''
+	"""PyMC model of the distances of the sources (1D).
+
+	Built by :meth:`kalkayotl.inference.Inference.setup`; users do not normally
+	create it directly. Its variables are named with the prefix ``1D::``.
+
+	Parameters
+	----------
+	n_sources : int
+	    Number of sources.
+	mu_data : ndarray
+	    Observed values of all sources, flattened (source by source), without the
+	    missing values.
+	tau_data : ndarray
+	    Uncertainties of ``mu_data``: their standard deviations if
+	    ``indep_measures`` is True, otherwise the Cholesky factor of their
+	    covariance matrix (which includes the angular covariances of the Gaia
+	    systematics).
+	indep_measures : bool, default False
+	    If True the observables are independent (``tau_data`` are standard
+	    deviations); otherwise they follow a multivariate normal.
+	prior : str, default "Gaussian"
+	    Prior family of the sources.
+	parameters : dict
+	    Population parameters: None to infer them, a value to keep them fixed.
+	hyper : dict
+	    Hyper-parameters of the priors, as resolved by
+	    :meth:`kalkayotl.inference.Inference.setup`.
+	transformation : callable
+	    Forward model: from the physical coordinates of the sources to the
+	    observables (see :mod:`kalkayotl.Transformations`).
+	parametrization : {"central", "non-central"}
+	    Parametrization of the source coordinates.
+	identifiers : sequence
+	    Source identifiers (coordinate ``source_id``).
+	dimension : int, default 1
+	    Dimension of the model.
+	coordinates : list of str
+	    Name of the coordinate (``["distance"]``).
+	observables : list of str
+	    Name of the observable (``["parallax"]``).
+
+	Notes
+	-----
+	Available priors: "Uniform", "Gaussian", "StudentT", "GMM" and "FGMM".
+	"""
 	def __init__(self,n_sources,mu_data,tau_data,
 		indep_measures=False,
 		dimension=1,
@@ -315,9 +364,56 @@ class Model1D(Model):
 
 ############################ ND Model ###########################################################
 class Model3D6D(Model):
-	'''
-	Model to infer the n_sources-dimensional parameter vector of a cluster
-	'''
+	"""PyMC model of the positions (3D) or positions and velocities (6D) of the sources, with a joint distribution in phase space.
+
+	Built by :meth:`kalkayotl.inference.Inference.setup` when no velocity field
+	(``kappa``) is requested. Its variables are named with the prefix ``3D::``
+	or ``6D::``.
+
+	Parameters
+	----------
+	n_sources : int
+	    Number of sources.
+	mu_data : ndarray
+	    Observed values of all sources, flattened (source by source), without the
+	    missing values.
+	tau_data : ndarray
+	    Uncertainties of ``mu_data``: their standard deviations if
+	    ``indep_measures`` is True, otherwise the Cholesky factor of their
+	    covariance matrix (which includes the angular covariances of the Gaia
+	    systematics).
+	idx_data : ndarray of int
+	    Positions, in the flattened array of all observables, of the values in
+	    ``mu_data`` (missing radial velocities are left out).
+	indep_measures : bool, default False
+	    If True the observables are independent (``tau_data`` are standard
+	    deviations); otherwise they follow a multivariate normal.
+	prior : str, default "Gaussian"
+	    Prior family of the sources.
+	parameters : dict
+	    Population parameters: None to infer them, a value to keep them fixed.
+	hyper : dict
+	    Hyper-parameters of the priors, as resolved by
+	    :meth:`kalkayotl.inference.Inference.setup`.
+	transformation : callable
+	    Forward model: from the physical coordinates of the sources to the
+	    observables (see :mod:`kalkayotl.Transformations`).
+	parametrization : {"central", "non-central"}
+	    Parametrization of the source coordinates.
+	identifiers : sequence
+	    Source identifiers (coordinate ``source_id``).
+	dimension : {3, 6}, default 3
+	    Dimension of the model.
+	coordinates : list of str
+	    Names of the coordinates (X, Y, Z and, in 6D, U, V, W).
+	observables : list of str
+	    Names of the observables.
+
+	Notes
+	-----
+	Available priors: "Gaussian", "StudentT", "GMM" and "FGMM". The correlations
+	between coordinates have an LKJ prior.
+	"""
 	def __init__(self,n_sources,mu_data,tau_data,idx_data,
 		indep_measures=False,
 		dimension=3,
@@ -605,9 +701,64 @@ class Model3D6D(Model):
 		#----------------------------------------------------------------------
 
 class Model6D_linear(Model):
-	'''
-	Model to infer the 6-dimensional parameter vector of a cluster
-	'''
+	"""PyMC model of the positions and velocities of the sources with a linear velocity field (6D).
+
+	The velocity of each source is v = v0 + T r + e, where r is its position
+	relative to the centre, v0 the mean velocity and e the velocity dispersion.
+	The diagonal of the velocity gradient tensor T holds the expansion or
+	contraction rates ``kappa`` (one per axis). In the linear model the six
+	off-diagonal elements are the parameter ``omega`` (an array of shape (2, 3):
+	upper and lower triangles); in the constant model they are zero. See
+	:meth:`kalkayotl.inference.Inference.linear_velocity_field` for the
+	decomposition of T into expansion, rotation and shear.
+
+	Built by :meth:`kalkayotl.inference.Inference.setup` when ``kappa`` is among
+	the parameters. Its variables are named with the prefix ``6D::``.
+
+	Parameters
+	----------
+	n_sources : int
+	    Number of sources.
+	mu_data : ndarray
+	    Observed values of all sources, flattened (source by source), without the
+	    missing values.
+	tau_data : ndarray
+	    Uncertainties of ``mu_data``: their standard deviations if
+	    ``indep_measures`` is True, otherwise the Cholesky factor of their
+	    covariance matrix (which includes the angular covariances of the Gaia
+	    systematics).
+	idx_data : ndarray of int
+	    Positions, in the flattened array of all observables, of the values in
+	    ``mu_data`` (missing radial velocities are left out).
+	indep_measures : bool, default False
+	    If True the observables are independent (``tau_data`` are standard
+	    deviations); otherwise they follow a multivariate normal.
+	prior : str, default "Gaussian"
+	    Prior family of the sources.
+	parameters : dict
+	    Population parameters: None to infer them, a value to keep them fixed.
+	hyper : dict
+	    Hyper-parameters of the priors, as resolved by
+	    :meth:`kalkayotl.inference.Inference.setup`.
+	transformation : callable
+	    Forward model: from the physical coordinates of the sources to the
+	    observables (see :mod:`kalkayotl.Transformations`).
+	parametrization : {"central", "non-central"}
+	    Parametrization of the source coordinates.
+	identifiers : sequence
+	    Source identifiers (coordinate ``source_id``).
+	velocity_model : {"linear", "constant"}, default "linear"
+	    Linear field (``kappa`` and ``omega``) or constant expansion (``kappa``).
+	coordinates : list of str
+	    Names of the coordinates (X, Y, Z, U, V, W).
+	observables : list of str
+	    Names of the observables.
+
+	Notes
+	-----
+	Available priors: "Gaussian" and "StudentT". kappa and omega are in
+	km s-1 pc-1.
+	"""
 	def __init__(self,n_sources,mu_data,tau_data,idx_data,
 		indep_measures=False,
 		prior="Gaussian",
@@ -931,9 +1082,57 @@ class Model6D_linear(Model):
 		#----------------------------------------------------------------------
 
 class Model6D_age(Model):
-	'''
-	Model to infer the 6-dimensional parameter vector of a cluster and its age
-	'''
+	"""PyMC model of the positions and velocities of the sources with a linear velocity field and a kinematic age (6D).
+
+	As :class:`Model6D_linear`, but the mean expansion rate is tied to the
+	kinematic age: kappa has mean 1/(1.0227 age), with the age in Myr and kappa in
+	km s-1 pc-1 (1 km s-1 pc-1 = 1.0227 Myr-1). The age prior is a generalized
+	gamma (default), truncated normal or skew normal distribution (see
+	:class:`kalkayotl.GGD.GeneralizedGamma`).
+
+	Parameters
+	----------
+	n_sources : int
+	    Number of sources.
+	mu_data : ndarray
+	    Observed values of all sources, flattened (source by source), without the
+	    missing values.
+	tau_data : ndarray
+	    Uncertainties of ``mu_data``: their standard deviations if
+	    ``indep_measures`` is True, otherwise the Cholesky factor of their
+	    covariance matrix (which includes the angular covariances of the Gaia
+	    systematics).
+	idx_data : ndarray of int
+	    Positions, in the flattened array of all observables, of the values in
+	    ``mu_data`` (missing radial velocities are left out).
+	indep_measures : bool, default False
+	    If True the observables are independent (``tau_data`` are standard
+	    deviations); otherwise they follow a multivariate normal.
+	prior : str, default "Gaussian"
+	    Prior family of the sources.
+	parameters : dict
+	    Population parameters: None to infer them, a value to keep them fixed.
+	hyper : dict
+	    Hyper-parameters of the priors, as resolved by
+	    :meth:`kalkayotl.inference.Inference.setup`.
+	transformation : callable
+	    Forward model: from the physical coordinates of the sources to the
+	    observables (see :mod:`kalkayotl.Transformations`).
+	parametrization : {"central", "non-central"}
+	    Parametrization of the source coordinates.
+	identifiers : sequence
+	    Source identifiers (coordinate ``source_id``).
+	velocity_model : {"linear", "constant"}, default "linear"
+	    Linear field (``kappa`` and ``omega``) or constant expansion (``kappa``).
+	coordinates : list of str
+	    Names of the coordinates (X, Y, Z, U, V, W).
+	observables : list of str
+	    Names of the observables.
+
+	Notes
+	-----
+	Available priors: "Gaussian" and "StudentT".
+	"""
 	def __init__(self,n_sources,mu_data,tau_data,idx_data,
 		indep_measures=False,
 		prior="Gaussian",
