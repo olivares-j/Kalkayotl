@@ -35,7 +35,7 @@ dir_base = os.getcwd() + "/"
 #--------------------------------------------------------------------------------
 
 #----------- Input data --------------------------
-file_data = dir_base + "BetaPic_Miret-Roig+2020_GaiaDR3.csv"
+file_data = dir_base + "BetaPic_Miret-Roig+2020_GaiaDR4.csv"
 #-------------------------------------------------
 
 #---------- File with parameters that will be kept fixed (Optional) --------
@@ -62,7 +62,7 @@ cores  = 2
 # other options include fullrank_advi and SVGD but notice that these may be
 # computationally more expensive. fullrank_advi may cause memory overheads when 
 # running with many parameters
-init_method = "advi"
+init_method = "fullrank_advi"
 
 # init_iters is the number of iterations done with ADVI (or init_method) to optimize
 # the initial solution. Reduced number may prevent the sampler to converge.
@@ -104,7 +104,7 @@ sampling_space = "physical"
 # Data release of the input data: None (legacy), "dr3" or "dr4".
 # With "dr3" or "dr4" the published corrections are applied (see kalkayotl.Gaia)
 # and the zero_points below must not be given.
-release = "dr3"
+release = "dr4"
 release_args = None  # e.g. {"hot_rv":"drop","inflation":{"parallax":1.0,"pm":1.0}}
 #----------------------------------------------------
 
@@ -159,7 +159,7 @@ parametrization = "central"
 # Note: use None in each parameter to infer its value. To keep it fixed, pass the desired value.
 #----------------------------------------------------------------------------------------------
 
-prior_type = "Gaussian_linear"
+prior_type = "FGMM"
 #=======================================================================================================
 
 #========================= PRIORS ===========================================
@@ -265,7 +265,9 @@ kal = Inference(dimension=dimension,
 kal.load_data(file_data,
 			release=release,
 			release_args=release_args,
-			zero_points=zero_points if release is None else None)
+			zero_points=zero_points if release is None else None,
+			sky_error_factor=1.0e7
+			)
 #------------------------------------------------
 
 #------ Prepares the model ---------------------------
