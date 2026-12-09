@@ -25,7 +25,7 @@ os.environ["OMP_NUM_THREADS"] = "1" # Avoids overlapping of processes
 import numpy as np
 
 #----- Import the module -------------------------------
-sys.path.append('/home/jolivares/Repos/Kalkayotl/src/')
+# sys.path.append('/home/jolivares/Repos/Kalkayotl/src/')
 from kalkayotl.inference import Inference
 #-------------------------------------------------------
 
@@ -266,7 +266,7 @@ kal.load_data(file_data,
 			release=release,
 			release_args=release_args,
 			zero_points=zero_points if release is None else None,
-			sky_error_factor=1.0e7
+			sky_error_factor=1.0e7, # This inflation factor decreases with distance. It helps improving the sampling.
 			)
 #------------------------------------------------
 
