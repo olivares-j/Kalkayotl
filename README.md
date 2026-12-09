@@ -3,10 +3,10 @@
 
 Kalkayotl is a Bayesian inference code that samples the joint posterior distribution of the parameters of a stellar system (star-forming region, association or open cluster) and of the individual positions and velocities of its stars, in 1D, 3D or 6D, from Gaia data.
 
-There is no manual yet. Please read the `Example/example.py` file and its comments carefully: they explain how to use the code in its current release. The prior families and the assumptions behind them are described in the associated papers: [paper I](https://www.aanda.org/articles/aa/pdf/2020/12/aa37846-20.pdf) (1D) and [paper II](https://www.aanda.org/articles/aa/pdf/2025/01/aa48362-23.pdf) (3D and 6D).
+The **manual** is [`docs/Kalkayotl_manual.pdf`](docs/Kalkayotl_manual.pdf). It explains how to install and run the code, the input data and the Gaia data-release corrections, the models and their priors, the sampling, the outputs and the run configuration, and it includes a reference of the functions generated from their documentation strings (see [Manual](#manual) to rebuild it). The `Example/example.py` file and its comments show a complete run. The prior families and the assumptions behind them are described in the associated papers: [paper I](https://www.aanda.org/articles/aa/pdf/2020/12/aa37846-20.pdf) (1D) and [paper II](https://www.aanda.org/articles/aa/pdf/2025/01/aa48362-23.pdf) (3D and 6D).
 
 ## Updates
-- **2.3.0**: runs on PyMC ≥ 6.4 and ArviZ ≥ 1.3 (see [PyMC 6 and ArviZ 1](#pymc-6-and-arviz-1)), and every run records its configuration (see [Run configuration](#run-configuration)). The models are unchanged.
+- **2.3.0**: runs on PyMC ≥ 6.4 and ArviZ ≥ 1.3 (see [PyMC 6 and ArviZ 1](#pymc-6-and-arviz-1)), and every run records its configuration (see [Run configuration](#run-configuration)). A manual, with a reference generated from the documentation strings of the code, is in `docs`. The models are unchanged.
 - **2.2.0**: Gaia DR3 and DR4 corrections applied by `load_data` (see [Gaia data releases](#gaia-data-releases)), and statistics of the linear velocity field (expansion, rotation and shear; see [Outputs](#outputs)). Gaia DR4 does not publish a covariance model for the proper-motion systematics, so Kalkayotl uses the DR3 one scaled by the DR4/DR3 variance ratio (0.16 by default).
 - **2.0**: 3D and 6D modelling of stellar systems.
 
@@ -56,11 +56,24 @@ Kalkayotl is meant to run inside its own conda environment, which provides all i
    ```
    It infers the source-level and population-level parameters of the β Pictoris moving group from its Gaia DR4 data. The outputs (chains, statistics and plots) are written inside the `Example` folder. If errors appear, check whether they come from Kalkayotl, PyMC or another dependency. For PyMC and the dependencies, follow the instructions on their web pages; for Kalkayotl, open an issue describing the error.
 
+## Manual
+
+The manual is written with [Sphinx](https://www.sphinx-doc.org): the chapters are Markdown files in `docs/manual`, and the reference is generated from the NumPy-style documentation strings of the functions, so editing a docstring updates the manual. To rebuild it (PyMC is not needed for this):
+
+```
+pip install -r docs/requirements.txt
+cd docs
+make html        # web version: _build/html/index.html
+make latexpdf    # PDF: _build/latex/kalkayotl.pdf (needs TeX with xelatex)
+```
+
+Copy `_build/latex/kalkayotl.pdf` to `docs/Kalkayotl_manual.pdf` to update the copy kept in the repository (`git add -f`, since PDF files are ignored by git).
+
 ## Running the code
 
 Whenever you run Kalkayotl, first activate its environment: `conda activate kalkayotl` (or the name you chose at installation).
 
-The easiest way to run the code on your own data is to copy `Example/example.py` and modify it. Instructions are given in its comments.
+The easiest way to run the code on your own data is to copy `Example/example.py` and modify it. Instructions are given in its comments, and each step is described in the manual. The sections below summarise the main options; the manual gives the details.
 
 Before running Kalkayotl:
 
@@ -134,6 +147,8 @@ As noted in the article, the Gaussian Mixture Model is problematic due to its co
 **If you face problems during the installation or while running the code, please open an issue instead of sending an e-mail. Your question may help other users.**
 
 Finally, if you have comments, improvements or suggestions, please let me know, and do not forget to cite the v1.0 [paper](http://arxiv.org/abs/2010.00272), the v2.0 [paper](https://arxiv.org/abs/2411.16012) and the [ASCL entry](https://ascl.net/2011.003) if you use the code ;).
+
+Kalkayotl is built on several open-source packages (PyMC, NumPyro, ArviZ, NumPy, SciPy, among others) and methods (NUTS, ADVI); their references are listed in the Citation chapter of the manual.
 
 ### Citation
 ```
