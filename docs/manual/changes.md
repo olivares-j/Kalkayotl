@@ -7,6 +7,9 @@
 - `Initialization.png` shows the history of all the fits, with the start of each refinement marked.
 - All outputs are written to a temporary file and renamed when complete, so interrupted runs never leave truncated files. Unreadable outputs are renamed to `*.unreadable` and made again.
 - The SVGD initialisation (`init_method="svgd"`) now works (it stopped because SVGD records no loss history).
+- The degrees of freedom of the Student-t priors are truncated at ν ≥ 0.1: `nu` of the `"StudentT"` prior (hyper-parameter `min`) and, in the age model, those of the Student-t `kappa` (`nu_min`). For ν → 0 the prior-predictive draws divided by zero (an intermittent `ZeroDivisionError` with the numba backend, infinite values with the C backend). This is a small change of the model: age models with a Student-t `kappa` and `"StudentT"` models must be rerun, or their existing outputs reused with `on_mismatch="warn"`.
+- The prior predictive is redrawn in chunks when a draw fails, and its seed is recorded (`prior_sampling` in `Run_configuration.json`).
+- `Chains.nc` and `Prior.nc` that lack some of the model's variables (written in part, e.g. when the disk filled up) are renamed to `*.unreadable` and made again.
 
 ## 2.3.0
 

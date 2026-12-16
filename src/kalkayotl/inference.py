@@ -1091,10 +1091,14 @@ class Inference:
 			else:
 				assert "alpha" in self.hyper["nu"],"Error: The alpha hyperparameter of nu must be set!"
 				assert "beta" in self.hyper["nu"], "Error: The beta hyperparameter of nu must be set!"
+			# Lower truncation of nu: for nu -> 0 the Student-t draws of the prior predictive
+			# divide by zero (the chi-square draw underflows).
+			self.hyper["nu"]["min"] = float(self.hyper["nu"].get("min",0.1))
+			assert self.hyper["nu"]["min"] > 0.0, "Error: The min hyperparameter of nu must be positive!"
 
 			print("The nu prior has been set to:")
-			print("nu ~ Gamma(alpha={0:2.1f}, beta={1:2.1f})".format(
-					self.hyper["nu"]["alpha"],self.hyper["nu"]["beta"]))
+			print("nu ~ Gamma(alpha={0:2.1f}, beta={1:2.1f}), truncated at nu >= {2}".format(
+					self.hyper["nu"]["alpha"],self.hyper["nu"]["beta"],self.hyper["nu"]["min"]))
 
 		if self.prior == "FGMM":
 			assert "field_scale" in self.parameters, "Model FGMM needs the 'field_scale' parameter"
@@ -1135,6 +1139,11 @@ class Inference:
 						   "Error: The kappa parametrization must be central or non-central!"
 				assert self.hyper["kappa"]["distribution"] in ["Normal","StudentT"],\
 						   "Error: The kappa distribution must be Normal or StudentT!"
+				if "age" in self.parameters.keys() and self.hyper["kappa"]["distribution"] == "StudentT":
+					# Lower truncation of the degrees of freedom of the Student-t kappa (age model only,
+					# so the configuration of the other models is unchanged)
+					self.hyper["kappa"]["nu_min"] = float(self.hyper["kappa"].get("nu_min",0.1))
+					assert self.hyper["kappa"]["nu_min"] > 0.0, "Error: The nu_min of the kappa hyper_parameter must be positive!"
 
 				#---------------------------------------------------------------------------------------------------------------------------------
 				kappa_loc = "{0:1.3f}".format(self.hyper["kappa"]["loc"])
@@ -1146,7 +1155,8 @@ class Inference:
 					kappa_loc = "{0}".format("1/1.022*age")
 					kappa_scl = "~Exponential(scale={0})".format(self.hyper["kappa"]['scl'])
 					if self.hyper["kappa"]["distribution"] == "StudentT":
-						kappa_nu  = "~Gamma(alpha=2,beta={0})".format(self.hyper["kappa"]['beta'])
+						kappa_nu  = "~Gamma(alpha=2,beta={0}) truncated at >= {1}".format(
+										self.hyper["kappa"]['beta'],self.hyper["kappa"]["nu_min"])
 						if self.hyper["kappa"]["parametrization"] == "central":
 							print("kappa ~ StudentT(nu={0},loc={1},scl={2}) [km.s-1.pc-1]".format(kappa_nu,kappa_loc,kappa_scl))
 						else:
@@ -1411,9 +1421,11 @@ class Inference:
 		run_args = {k:v for k,v in locals().items() if k not in ["self"]}
 		previous_run = None
 		self.configuration.pop("mismatch",None)
-		for file in [self.file_chains,self.file_prior]:
+		# Unreadable or incomplete outputs (e.g. written while the disk was full) are set aside
+		model_variables = [v.name for v in self.Model.free_RVs + self.Model.deterministics]
+		for file,group in [(self.file_chains,"posterior"),(self.file_prior,"prior")]:
 			if os.path.exists(file):
-				problem = Configuration.unreadable_netcdf(file)
+				problem = Configuration.unreadable_netcdf(file,required={group:model_variables})
 				if problem is not None:
 					Initialization.set_aside(file,problem)
 		if os.path.exists(self.file_chains):
@@ -1690,16 +1702,109 @@ class Inference:
 		if prior_predictive and not os.path.exists(self.file_prior):
 			#-------- Prior predictive -------------------
 			print("Sampling prior predictive ...")
-			prior_pred = pm.sample_prior_predictive(
-						draws=prior_iters,
-						model=self.Model)
+			# Previous version (a single call; a failing draw stopped the run):
+			# prior_pred = pm.sample_prior_predictive(
+			# 			draws=prior_iters,
+			# 			model=self.Model)
+			prior_pred,record = self._sample_prior_predictive(prior_iters,random_seed)
+			self.configuration["run"]["prior_sampling"] = record
+			self._write_configuration()
 			print("Saving prior predictive ...")
-			prior_pred.attrs[Configuration.ATTRIBUTE] = config_text
+			prior_pred.attrs[Configuration.ATTRIBUTE] = Configuration.dumps(self.configuration)
 			with Initialization.atomic_path(self.file_prior) as tmp:
 				prior_pred.to_netcdf(tmp)
 			#---------------------------------------------
 
 		print("Sampling done!")
+
+	def _sample_prior_predictive(self,draws,random_seed=None,n_chunks=10,max_tries=5):
+		"""Draws the prior predictive samples, redrawing those that fail.
+
+		The draws are first made in one call. If that call raises a numerical
+		error (e.g. a ``ZeroDivisionError`` of the numba backend) or returns
+		non-finite values in the prior group, the draws are made instead in
+		``n_chunks`` chunks with independent seeds, and a failing chunk is
+		redrawn with a new seed, up to ``max_tries`` times. A chunk that still
+		fails is left out with a warning. Only if every chunk fails, which
+		points to a bug rather than a rare numerical event, is an error raised
+		(the posterior is already saved by then).
+
+		Parameters
+		----------
+		draws : int
+		    Number of prior samples.
+		random_seed : int, optional
+		    Base seed. Default: a new one, which is recorded.
+		n_chunks : int, default 10
+		    Number of chunks after a failure.
+		max_tries : int, default 5
+		    Attempts per chunk.
+
+		Returns
+		-------
+		prior_pred : xarray.DataTree
+		    The samples.
+		record : dict
+		    Base seed, draws, chunks and the failures, for ``Run_configuration.json``.
+		"""
+		errors = (ZeroDivisionError,FloatingPointError,OverflowError)
+		base_seed = int(random_seed) if random_seed is not None else int(np.random.SeedSequence().entropy % 2**63)
+		children = np.random.SeedSequence(base_seed).spawn(1 + n_chunks*max_tries)
+		seeds = [int(c.generate_state(1,dtype=np.uint64)[0] % 2**63) for c in children]
+		record = {"seed":base_seed,"draws":int(draws),"chunks":1,"failures":[]}
+
+		def draw(n,seed):
+			dt = pm.sample_prior_predictive(draws=n,model=self.Model,random_seed=seed)
+			bad = [str(k) for k,v in dt["prior"].data_vars.items()
+					if np.issubdtype(v.dtype,np.number) and not np.all(np.isfinite(v.values))]
+			if len(bad) > 0:
+				raise FloatingPointError("non-finite values in " + ", ".join(bad))
+			return dt
+
+		#------------ Usual case: one call --------------
+		try:
+			return draw(draws,seeds[0]),record
+		except errors as e:
+			reason = "{0}: {1}".format(type(e).__name__,e)
+			record["failures"].append({"chunk":"all","error":reason})
+			print("WARNING: the prior predictive failed ({0}). It is drawn again in {1} chunks.".format(
+				reason,n_chunks))
+		#------------------------------------------------
+
+		#------------ Chunks with retries ---------------
+		sizes = [len(c) for c in np.array_split(np.arange(draws),n_chunks) if len(c) > 0]
+		record["chunks"] = len(sizes)
+		parts = []
+		k = 1
+		for i,n in enumerate(sizes):
+			for t in range(max_tries):
+				try:
+					parts.append(draw(n,seeds[k]))
+					k += 1
+					break
+				except errors as e:
+					k += 1
+					record["failures"].append({"chunk":i,"try":t,"error":"{0}: {1}".format(type(e).__name__,e)})
+			else:
+				print("WARNING: prior predictive chunk {0} failed {1} times and is left out.".format(i,max_tries))
+		record["draws"] = int(sum(int(p["prior"].sizes["draw"]) for p in parts))
+		if len(parts) == 0:
+			raise RuntimeError("Every chunk of the prior predictive failed: {0}".format(record["failures"][-1]["error"]))
+		#------------------------------------------------
+
+		#------------ Join the chunks along draw --------
+		groups = {}
+		for name,node in parts[0].children.items():
+			ds = node.to_dataset()
+			if "draw" in ds.dims:
+				ds = xarray.concat([p[name].to_dataset() for p in parts],dim="draw")
+				ds = ds.assign_coords(draw=np.arange(ds.sizes["draw"]))
+			groups["/"+name] = ds
+		prior_pred = xarray.DataTree.from_dict(groups)
+		prior_pred.attrs.update(parts[0].attrs)
+		print("Prior predictive: {0} draws in {1} chunks; {2} redrawn.".format(
+			record["draws"],record["chunks"],len(record["failures"])-1))
+		return prior_pred,record
 		
 
 

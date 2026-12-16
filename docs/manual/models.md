@@ -52,7 +52,7 @@ correlations
 : Fixed size of the field component of `"FGMM"` (a list with one value per dimension). It has no hyper-parameter.
 
 `nu`
-: Hyper-parameter `{"alpha": ..., "beta": ...}`: Gamma prior on the degrees of freedom of `"StudentT"`, by default Gamma(1, 0.1).
+: Hyper-parameter `{"alpha": ..., "beta": ..., "min": ...}`: Gamma prior on the degrees of freedom of `"StudentT"`, by default Gamma(1, 0.1), truncated at ν ≥ `min` (default 0.1). The truncation removes only the region ν < 0.1, where the Student-t is degenerate and its random draws (prior predictive) can divide by zero; below ν = 1 the distribution has no mean, and below ν = 2 no variance.
 
 In 1D, `location` and `scale` are single numbers. In 3D and 6D, `loc` and `scl` are lists with one value per coordinate (X, Y, Z, U, V, W).
 
@@ -91,7 +91,7 @@ The velocity model is chosen by the parameters included in the `parameters` dict
 The `constant` and `linear` models are available for the `"Gaussian"` and `"StudentT"` priors. Their hyper-parameters:
 
 `kappa`
-: Hyper-parameter `{"loc": ..., "scl": ..., "distribution": ..., "parametrization": ...}`. Default: Normal(0, 0.1) km s⁻¹ pc⁻¹ (0.001 when the age is inferred); `"distribution": "StudentT"` gives heavier tails.
+: Hyper-parameter `{"loc": ..., "scl": ..., "distribution": ..., "parametrization": ...}`. Default: Normal(0, 0.1) km s⁻¹ pc⁻¹ (0.001 when the age is inferred). In the age model, `"distribution": "StudentT"` gives heavier tails, so that one axis can depart from the expansion rate implied by the age; its degrees of freedom have a Gamma(2, `beta`) prior (`beta` = 1 by default) truncated at ν ≥ `nu_min` (default 0.1).
 
 `omega`
 : Hyper-parameter: a number, the standard deviation of a Normal prior centred on zero. Default: 0.1 km s⁻¹ pc⁻¹.

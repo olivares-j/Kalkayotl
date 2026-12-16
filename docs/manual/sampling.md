@@ -62,6 +62,8 @@ The chains are saved to `Chains.nc` when the sampling finishes.
 
 With `prior_predictive=True`, `run()` also draws `prior_iters` samples from the prior and saves them to `Prior.nc`. They are needed by {py:meth}`~kalkayotl.inference.Inference.plot_prior_check` and are drawn in {py:meth}`~kalkayotl.inference.Inference.plot_model`.
 
+The samples are drawn in one go. If that fails with a numerical error (such as the `ZeroDivisionError` of the numba backend) or gives non-finite values, they are drawn again in ten chunks, and a failing chunk is redrawn with a new seed (up to five times), so that a rare numerical event does not stop the run. The seed, the number of draws and chunks, and any failures are recorded under `prior_sampling` in the `run` section of `Run_configuration.json`; with `random_seed` the prior samples are reproducible.
+
 ## Reuse of existing outputs
 
 When `Chains.nc` exists, `run()` does not sample again. Before reusing `Chains.nc`, `Prior.nc` or `Initialization.npz`, it checks that they were made with the same data, corrections and prior (see {doc}`configuration`).
@@ -71,4 +73,4 @@ When `Chains.nc` exists, `run()` does not sample again. Before reusing `Chains.n
 
 Every output file (`Initialization.npz`, `Chains.nc`, `Prior.nc`, `Observations.nc`, `Run_configuration.json`, `Initialization.png`) is first written to a temporary file in the same folder, and renamed only when it is complete. A crash, a full disk or a killed job therefore never leaves a truncated file under the final name, and a relaunch simply continues: from the existing initialisation if there is one, otherwise from scratch.
 
-A file that still cannot be read (for example one truncated by an older version) is renamed to `<name>.unreadable`, with a warning, and made again. It is renamed rather than deleted so that it can be inspected; delete it once it is no longer needed. The `initialization` entry of the `run` section of `Run_configuration.json` records what happened: the number of iterations, whether the initialisation was refined, converted from an `Initialization.pkl`, or replaced because it was unreadable.
+A file that still cannot be read (for example one truncated by an older version), or a `Chains.nc` or `Prior.nc` that lacks some of the model's variables, is renamed to `<name>.unreadable`, with a warning, and made again. It is renamed rather than deleted so that it can be inspected; delete it once it is no longer needed. The `initialization` entry of the `run` section of `Run_configuration.json` records what happened: the number of iterations, whether the initialisation was refined, converted from an `Initialization.pkl`, or replaced because it was unreadable.

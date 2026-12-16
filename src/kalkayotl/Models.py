@@ -278,7 +278,11 @@ class Model1D(Model):
 									dims=("source_id","coordinate"))
 
 		elif prior == "StudentT":
-			nu = pm.Gamma("nu",alpha=hyper["nu"]["alpha"],beta=hyper["nu"]["beta"])
+			# nu is truncated at hyper["nu"]["min"] (default 0.1): for nu -> 0 the chi-square draw
+			# behind a Student-t underflows to 0 and the prior predictive divides by zero.
+			# Previous version: nu = pm.Gamma("nu",alpha=hyper["nu"]["alpha"],beta=hyper["nu"]["beta"])
+			nu = pm.Truncated("nu",pm.Gamma.dist(alpha=hyper["nu"]["alpha"],beta=hyper["nu"]["beta"]),
+							lower=hyper["nu"]["min"])
 
 			if parametrization == "central":
 				source = pm.StudentT("source",nu=nu,mu=loc,sigma=std,shape=(n_sources,dimension),
@@ -622,7 +626,11 @@ class Model3D6D(Model):
 					dims=("source_id","coordinate"))
 
 		elif prior == "StudentT":
-			nu = pm.Gamma("nu",alpha=hyper["nu"]["alpha"],beta=hyper["nu"]["beta"])
+			# nu is truncated at hyper["nu"]["min"] (default 0.1): for nu -> 0 the chi-square draw
+			# behind a Student-t underflows to 0 and the prior predictive divides by zero.
+			# Previous version: nu = pm.Gamma("nu",alpha=hyper["nu"]["alpha"],beta=hyper["nu"]["beta"])
+			nu = pm.Truncated("nu",pm.Gamma.dist(alpha=hyper["nu"]["alpha"],beta=hyper["nu"]["beta"]),
+							lower=hyper["nu"]["min"])
 			if parametrization == "central":
 				source = pm.MvStudentT("source",nu=nu,mu=loc,chol=chol,
 					shape=(n_sources,dimension),
@@ -1038,7 +1046,11 @@ class Model6D_linear(Model):
 			source_vel = jitter_vel + lnv.dot(offset_pos.T).T
 
 		elif prior == "StudentT":
-			nu = pm.Gamma("nu",alpha=hyper["nu"]["alpha"],beta=hyper["nu"]["beta"],shape=2)
+			# nu is truncated at hyper["nu"]["min"] (default 0.1): for nu -> 0 the chi-square draw
+			# behind a Student-t underflows to 0 and the prior predictive divides by zero.
+			# Previous version: nu = pm.Gamma("nu",alpha=hyper["nu"]["alpha"],beta=hyper["nu"]["beta"],shape=2)
+			nu = pm.Truncated("nu",pm.Gamma.dist(alpha=hyper["nu"]["alpha"],beta=hyper["nu"]["beta"]),
+							lower=hyper["nu"]["min"],shape=2)
 			if parametrization == "central":
 				source_pos = pm.MvStudentT("source_pos",nu=nu[0],mu=loc[:3],chol=chol_pos,shape=(n_sources,3))
 				jitter_vel = pm.MvStudentT("jitter_vel",nu=nu[1],mu=loc[3:],chol=chol_vel,shape=(n_sources,3))
@@ -1313,7 +1325,11 @@ class Model6D_age(Model):
 		kappa_sigma = pm.Exponential("kappa_sigma",scale=hyper["kappa"]["scl"])
 
 		if hyper["kappa"]["distribution"] == "StudentT":
-			kappa_nu = pm.Gamma("kappa_nu",alpha=2,beta=hyper["kappa"]["beta"])
+			# kappa_nu is truncated at hyper["kappa"]["nu_min"] (default 0.1): for nu -> 0 the
+			# chi-square draw behind the Student-t underflows to 0 and the prior predictive divides by zero.
+			# Previous version: kappa_nu = pm.Gamma("kappa_nu",alpha=2,beta=hyper["kappa"]["beta"])
+			kappa_nu = pm.Truncated("kappa_nu",pm.Gamma.dist(alpha=2,beta=hyper["kappa"]["beta"]),
+							lower=hyper["kappa"]["nu_min"])
 			# Check https://github.com/stan-dev/stan/wiki/prior-choice-recommendations
 			if hyper["kappa"]["parametrization"] == "central":
 				kappa = pm.StudentT("kappa",nu=kappa_nu,mu=kappa_mu,sigma=kappa_sigma,
@@ -1365,7 +1381,11 @@ class Model6D_age(Model):
 			source_vel = jitter_vel + lnv.dot(offset_pos.T).T
 
 		elif prior == "StudentT":
-			nu = pm.Gamma("nu",alpha=hyper["nu"]["alpha"],beta=hyper["nu"]["beta"],shape=2)
+			# nu is truncated at hyper["nu"]["min"] (default 0.1): for nu -> 0 the chi-square draw
+			# behind a Student-t underflows to 0 and the prior predictive divides by zero.
+			# Previous version: nu = pm.Gamma("nu",alpha=hyper["nu"]["alpha"],beta=hyper["nu"]["beta"],shape=2)
+			nu = pm.Truncated("nu",pm.Gamma.dist(alpha=hyper["nu"]["alpha"],beta=hyper["nu"]["beta"]),
+							lower=hyper["nu"]["min"],shape=2)
 			if parametrization == "central":
 				source_pos = pm.MvStudentT("source_pos",nu=nu[0],mu=loc[:3],chol=chol_pos,shape=(n_sources,3))
 				jitter_vel = pm.MvStudentT("jitter_vel",nu=nu[1],mu=loc[3:],chol=chol_vel,shape=(n_sources,3))

@@ -255,19 +255,24 @@ def check(stored_text,current,what,on_mismatch="error"):
 		print("WARNING: "+msg)
 	return diff
 
-def unreadable_netcdf(file):
-	"""Checks that a netCDF output (``Chains.nc``, ``Prior.nc``) can be opened and read.
+def unreadable_netcdf(file,required=None):
+	"""Checks that a netCDF output (``Chains.nc``, ``Prior.nc``) can be read and is complete.
 
 	Parameters
 	----------
 	file : str
 	    The netCDF file.
+	required : dict, optional
+	    Variables that must be present, by group, e.g.
+	    ``{"posterior": ["6D::loc", ...]}``. A file written only in part (for
+	    example when the disk filled up) can open and read normally but lack
+	    some of them.
 
 	Returns
 	-------
 	str or None
-	    None if the file can be read, otherwise the error raised (e.g. for a
-	    file truncated when the disk filled up).
+	    None if the file can be read and has the required variables,
+	    otherwise what is wrong with it.
 	"""
 	import xarray
 	try:
@@ -275,6 +280,12 @@ def unreadable_netcdf(file):
 			for node in dt.subtree:
 				for var in node.data_vars.values():
 					var.isel({d:slice(-1,None) for d in var.dims}).load()
+			for group,names in (required or {}).items():
+				if group not in dt.children:
+					return "group '{0}' is missing".format(group)
+				missing = [n for n in names if n not in dt[group].data_vars]
+				if len(missing) > 0:
+					return "incomplete, missing in '{0}': {1}".format(group,", ".join(missing))
 	except Exception as e:
 		return "{0}: {1}".format(type(e).__name__,e)
 	return None
