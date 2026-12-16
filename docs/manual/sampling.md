@@ -15,13 +15,23 @@ The starting points of the chains are drawn from a variational approximation of 
 `"svgd"`
 : Stein variational gradient descent.
 
-The fit stops after `init_iters` iterations or when the parameters converge (`init_absolute_tol`, `init_relative_tol`). The approximation is saved to `Initialization.pkl` and the history of its loss to `Initialization.png`. If `Initialization.pkl` exists, the next run starts from it instead of starting from scratch: with `init_refine=True` (default) the fit continues from the stored approximation, and with `init_refine=False` the stored approximation is used as it is.
+The fit stops after `init_iters` iterations or when the parameters converge (`init_absolute_tol`, `init_relative_tol`). The result is saved to `Initialization.npz`: the method, the parameters of the approximation, the history of the loss (negative ELBO) and, with `init_tracker=True`, a history of the mean and standard deviation of the approximation (float32, about 2000 iterations of each fit). The file takes a few MB at most. `Initialization.png` plots these histories.
+
+When `Initialization.npz` exists, a new run (for example after deleting `Chains.nc`, or after a crash during the sampling) does not start the initialisation again:
+
+`init_refine=False` (default)
+: The stored approximation is used as it is.
+
+`init_refine=True`
+: The fit continues from the stored approximation for `init_iters` more iterations. Use it when `Initialization.png` shows that the initialisation had not converged. The histories of all the fits are kept, and `Initialization.png` marks where each refinement started with a dotted line.
+
+An `Initialization.pkl` written by Kalkayotl 2.3.0 or earlier is converted to `Initialization.npz` the first time it is needed, and removed.
 
 ```{important}
-If the initialisation failed, diverged or was stopped, delete `Initialization.pkl` from the output directory; otherwise the next run starts from it.
+If the initialisation diverged, delete `Initialization.npz` from the output directory; otherwise the next run starts from it. A file left incomplete by a crash is not a problem: see {ref}`safe-outputs`.
 ```
 
-With `init_tracker=True` (default) the mean and standard deviation of the parameters are tracked during the fit and plotted in `Initialization.png`. Set it to `False` to save memory.
+With `init_tracker=True` (default) the mean and standard deviation of the parameters are recorded during the fit and plotted in `Initialization.png`. Set it to `False` to skip them.
 
 ## NUTS sampling
 
@@ -54,4 +64,11 @@ With `prior_predictive=True`, `run()` also draws `prior_iters` samples from the 
 
 ## Reuse of existing outputs
 
-When `Chains.nc` exists, `run()` does not sample again. Before reusing `Chains.nc`, `Prior.nc` or `Initialization.pkl`, it checks that they were made with the same data, corrections and prior (see {doc}`configuration`).
+When `Chains.nc` exists, `run()` does not sample again. Before reusing `Chains.nc`, `Prior.nc` or `Initialization.npz`, it checks that they were made with the same data, corrections and prior (see {doc}`configuration`).
+
+(safe-outputs)=
+## Interrupted runs
+
+Every output file (`Initialization.npz`, `Chains.nc`, `Prior.nc`, `Observations.nc`, `Run_configuration.json`, `Initialization.png`) is first written to a temporary file in the same folder, and renamed only when it is complete. A crash, a full disk or a killed job therefore never leaves a truncated file under the final name, and a relaunch simply continues: from the existing initialisation if there is one, otherwise from scratch.
+
+A file that still cannot be read (for example one truncated by an older version) is renamed to `<name>.unreadable`, with a warning, and made again. It is renamed rather than deleted so that it can be inspected; delete it once it is no longer needed. The `initialization` entry of the `run` section of `Run_configuration.json` records what happened: the number of iterations, whether the initialisation was refined, converted from an `Initialization.pkl`, or replaced because it was unreadable.

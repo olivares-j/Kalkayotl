@@ -4,7 +4,7 @@ Run configuration of Kalkayotl.
 Records everything that defines a run (Inference arguments, data and Gaia release
 corrections, prior and sampler settings, package versions) in a human-readable JSON
 file (Run_configuration.json), stores a copy in the netCDF outputs (Chains.nc, Prior.nc)
-and in Initialization.pkl, and checks that reused outputs match the current configuration.
+and in Initialization.npz, and checks that reused outputs match the current configuration.
 '''
 import io
 import os
@@ -254,6 +254,30 @@ def check(stored_text,current,what,on_mismatch="error"):
 			raise RuntimeError("Error: "+msg)
 		print("WARNING: "+msg)
 	return diff
+
+def unreadable_netcdf(file):
+	"""Checks that a netCDF output (``Chains.nc``, ``Prior.nc``) can be opened and read.
+
+	Parameters
+	----------
+	file : str
+	    The netCDF file.
+
+	Returns
+	-------
+	str or None
+	    None if the file can be read, otherwise the error raised (e.g. for a
+	    file truncated when the disk filled up).
+	"""
+	import xarray
+	try:
+		with xarray.open_datatree(file) as dt:
+			for node in dt.subtree:
+				for var in node.data_vars.values():
+					var.isel({d:slice(-1,None) for d in var.dims}).load()
+	except Exception as e:
+		return "{0}: {1}".format(type(e).__name__,e)
+	return None
 
 def read_netcdf(file):
 	"""Configuration stored in a netCDF output (``Chains.nc`` or ``Prior.nc``).

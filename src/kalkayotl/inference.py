@@ -57,6 +57,7 @@ from kalkayotl.Models import Model1D,Model3D6D,Model6D_linear,Model6D_age
 from kalkayotl.Functions import AngularSeparation,get_principal,my_mode,circmean_deg
 from kalkayotl import Gaia
 from kalkayotl import Configuration
+from kalkayotl import Initialization
 # from kalkayotl.Evidence import Evidence1D
 from kalkayotl.Transformations import astrometry_and_rv_to_phase_space
 from kalkayotl.Transformations import Iden,pc2mas,mas2pc # 1D
@@ -163,7 +164,8 @@ class Inference:
 		self.file_ids         = self.dir_out+"/Identifiers.csv"
 		self.file_obs         = self.dir_out+"/Observations.nc"
 		self.file_chains      = self.dir_out+"/Chains.nc"
-		self.file_start       = self.dir_out+"/Initialization.pkl"
+		self.file_start       = self.dir_out+"/Initialization.npz"
+		self.file_start_pkl   = self.dir_out+"/Initialization.pkl" # Kalkayotl <= 2.3.0, converted on first use
 		self.file_prior       = self.dir_out+"/Prior.nc"
 		self.file_vi_loss     = self.dir_out+"/Initialization.png"
 		self.file_config      = self.dir_out+"/"+Configuration.FILE_NAME
@@ -482,7 +484,8 @@ class Inference:
 			names=['chain', 'draw','source_id','observable']))
 		xdata = xarray.Dataset.from_dataframe(df)
 		observed = xarray.DataTree.from_dict({"observed_data":xdata})
-		observed.to_netcdf(self.file_obs)
+		with Initialization.atomic_path(self.file_obs) as tmp:
+			observed.to_netcdf(tmp)
 		#------------------------------------------------------
 
 		#===================== Set correlations amongst stars ===========================
@@ -663,8 +666,9 @@ class Inference:
 	def _write_configuration(self):
 		'''Writes Run_configuration.json in dir_out.'''
 		self.configuration["updated"] = Configuration.now()
-		with open(self.file_config,"w") as f:
-			json.dump(Configuration.jsonable(self.configuration),f,indent=2)
+		with Initialization.atomic_path(self.file_config) as tmp:
+			with open(tmp,"w") as f:
+				json.dump(Configuration.jsonable(self.configuration),f,indent=2)
 
 	def _setup(self,prior,
 				parameters,
@@ -1321,7 +1325,7 @@ class Inference:
 		init_iters=int(1e5),
 		init_absolute_tol=5e-3,
 		init_relative_tol=1e-5,
-		init_refine=True,
+		init_refine=False,
 		init_tracker=True,
 		prior_predictive=False,
 		prior_iters=2000,
@@ -1333,7 +1337,7 @@ class Inference:
 		"""Initialises and samples the posterior.
 
 		The starting points of the chains are drawn from a variational approximation
-		of the posterior, which is saved to ``Initialization.pkl``. The chains are then
+		of the posterior, which is saved to ``Initialization.npz``. The chains are then
 		sampled with NUTS and saved to ``Chains.nc``, and, if requested, the prior
 		predictive samples to ``Prior.nc``. Existing files in ``dir_out`` are reused
 		after checking that they were made with the same data, corrections and prior.
@@ -1360,13 +1364,16 @@ class Inference:
 		    Maximum number of iterations of the initialisation.
 		init_absolute_tol, init_relative_tol : float, default 5e-3 and 1e-5
 		    Convergence tolerances of the initialisation.
-		init_refine : bool, default True
-		    If ``Initialization.pkl`` exists, continue its fit (True) or use it as it
-		    is (False).
+		init_refine : bool, default False
+		    What to do when ``Initialization.npz`` exists: use it as it is (False),
+		    or continue its fit for ``init_iters`` more iterations (True). Check
+		    ``Initialization.png`` first to see whether refining is needed. Without
+		    an existing initialisation, a new one is always fitted.
 		init_tracker : bool, default True
-		    Track the mean and standard deviation of the parameters during the
-		    initialisation (plotted in ``Initialization.png``). Set it to False to
-		    save memory.
+		    Record the mean and standard deviation of the approximation during
+		    the initialisation, at about 2000 iterations of each fit, in
+		    ``Initialization.npz``. They are plotted, with the loss history of all
+		    the fits so far, in ``Initialization.png``.
 		prior_predictive : bool, default False
 		    Also draw samples from the prior and save them to ``Prior.nc``; needed by
 		    :meth:`plot_prior_check`.
@@ -1386,22 +1393,29 @@ class Inference:
 		    Seed of the random number generator.
 		on_mismatch : {"error", "warn", "ignore"}, default "error"
 		    What to do when the existing ``Chains.nc``, ``Prior.nc`` or
-		    ``Initialization.pkl`` were made with a different configuration: stop
+		    ``Initialization.npz`` were made with a different configuration: stop
 		    with an error, reuse them (the differences are recorded under
 		    ``mismatch`` in ``Run_configuration.json``), or skip the check.
 
 		Notes
 		-----
-		If the initialisation failed, diverged or was stopped, delete
-		``Initialization.pkl``, otherwise the next run starts from it. If the sampler
-		settings differ from those of the existing chains, a note is printed and the
-		chains are kept.
+		All outputs are written to a temporary file first and renamed when
+		complete, so a crash (e.g. a full disk) never leaves a truncated file. An
+		output that cannot be read is renamed to ``*.unreadable`` and made again.
+		An ``Initialization.pkl`` of Kalkayotl 2.3.0 or earlier is converted to
+		``Initialization.npz`` and removed. If the sampler settings differ from
+		those of the existing chains, a note is printed and the chains are kept.
 		"""
 		#------------- Record the run settings ----------------------------
 		assert "setup" in self.configuration, "Error: call setup() before run()"
 		run_args = {k:v for k,v in locals().items() if k not in ["self"]}
 		previous_run = None
 		self.configuration.pop("mismatch",None)
+		for file in [self.file_chains,self.file_prior]:
+			if os.path.exists(file):
+				problem = Configuration.unreadable_netcdf(file)
+				if problem is not None:
+					Initialization.set_aside(file,problem)
 		if os.path.exists(self.file_chains):
 			stored = Configuration.read_netcdf(self.file_chains)
 			diff = Configuration.check(stored,self.configuration,"Chains.nc",on_mismatch)
@@ -1438,66 +1452,98 @@ class Inference:
 
 		#============================== Optimization =============================================
 		if not os.path.exists(self.file_chains):
-			#============= Create or read VI instance =====================================
-			if not os.path.exists(self.file_start):
-				match init_method.lower():
-					case "advi":
-						print("Finding initial positions with ADVI method")
-						vi = pm.ADVI(model=self.Model)
-					case "fullrank_advi":
-						print("Finding initial positions with FullRankADVI method")
-						vi = pm.FullRankADVI(model=self.Model)
-					case "svgd":
-						print("Finding initial positions with SVGD method")
-						vi = pm.SVGD(
-							n_particles=100,
-							jitter=1,
-							model=self.Model)
-					case _:
-						sys.exit("Unrecognized init_method")
+			#============= Create or read the initialisation ===============================
+			# Initialization.npz holds the method, the parameters of the variational
+			# approximation, the loss history and a thinned (float32) history of its mean
+			# and standard deviation. An Initialization.pkl of Kalkayotl <= 2.3.0 is read
+			# once, converted and removed. A file that cannot be read is renamed to
+			# *.unreadable and the initialisation starts afresh.
+			init_data = None
+			init_record = {"file":os.path.basename(self.file_start)}
+			if not os.path.exists(self.file_start) and os.path.exists(self.file_start_pkl):
+				print("Converting Initialization.pkl (Kalkayotl <= 2.3.0) to Initialization.npz ...")
+				try:
+					init_data = Initialization.from_pickle(self.file_start_pkl)
+				except Exception as e:
+					Initialization.set_aside(self.file_start_pkl,"{0}: {1}".format(type(e).__name__,e))
+					init_record["unreadable"] = os.path.basename(self.file_start_pkl)
+				else:
+					Initialization.save(self.file_start,init_data)
+					init_data = Initialization.load(self.file_start)
+					os.remove(self.file_start_pkl)
+					init_record["converted_from"] = os.path.basename(self.file_start_pkl)
+					print("Initialization.pkl converted and removed.")
+			elif os.path.exists(self.file_start):
+				try:
+					init_data = Initialization.load(self.file_start)
+				except Exception as e:
+					Initialization.set_aside(self.file_start,"{0}: {1}".format(type(e).__name__,e))
+					init_record["unreadable"] = os.path.basename(self.file_start)
 
+			if init_data is not None:
+				Configuration.check(init_data["configuration"] or None,
+					self.configuration,"Initialization.npz",on_mismatch)
+				if init_data["method"] != init_method.lower():
+					print("NOTE: the existing initialisation was made with {0}; it is kept, and init_method={1} is not used.".format(
+						init_data["method"],init_method))
+				try:
+					vi = Initialization.restore(init_data,self.Model)
+				except ValueError as e:
+					print("WARNING: {0}. The initialisation starts afresh.".format(e))
+					init_data = None
+
+			if init_data is None:
+				vi = Initialization.make(init_method,self.Model)
+				print("Finding initial positions with the {0} method".format(init_method))
+				fit_iters = init_iters
+			elif init_refine:
+				print("Refining the existing initialisation ({0} iterations so far) with {1} more iterations".format(
+					init_data["iterations"],init_iters))
+				fit_iters = init_iters
 			else:
-				with open(self.file_start, 'rb') as in_strm:
-					vi = dill.load(in_strm)
-				Configuration.check(getattr(vi,"kalkayotl_configuration",None),
-					self.configuration,"Initialization.pkl",on_mismatch)
+				print("Using the existing initialisation ({0} iterations). Set init_refine=True to refine it.".format(
+					init_data["iterations"]))
+				fit_iters = 0
 			#============================================================================
 
-			#================== Callbacks =========================	
-			cnv_abs = pm_callbacks.CheckParametersConvergence(
-					tolerance=init_absolute_tol,
-					diff="absolute",ord=None)
-			cnv_rel = pm_callbacks.CheckParametersConvergence(
-					tolerance=init_relative_tol,
-					diff="relative",ord=None)
-			if init_tracker:
-				tracker = pm_callbacks.Tracker(
-						mean=vi.approx.mean.eval,
-						std=vi.approx.std.eval)
+			#============ Fit the approximation ========================
+			tracker_old = None if init_data is None else Initialization.tracker_history(init_data)
+			tracker_new = None
+			fit_starts = [] if init_data is None else list(init_data.get("fit_starts",[0]))
+			iterations = 0 if init_data is None else init_data["iterations"]
+			if fit_iters > 0:
+				callbacks = [
+					pm_callbacks.CheckParametersConvergence(
+						tolerance=init_absolute_tol,diff="absolute",ord=None),
+					pm_callbacks.CheckParametersConvergence(
+						tolerance=init_relative_tol,diff="relative",ord=None)]
+				fit_starts.append(iterations)
+				counter = Initialization.Counter()
+				callbacks.append(counter)
+				if init_tracker:
+					tracker = Initialization.ThinTracker(
+						every=Initialization.interval(fit_iters),offset=iterations)
+					callbacks.append(tracker)
+				vi.fit(n=fit_iters,callbacks=callbacks,progressbar=True)
+				iterations += counter.n
+				if init_tracker:
+					tracker_new = tracker.arrays()
 
-				callbacks = [cnv_abs,cnv_rel,tracker]
-			else:
-				callbacks = [cnv_abs,cnv_rel]
-			#=======================================================
-
-			#============ Sample with VI ==============================
-			if init_refine:
-				vi.fit(
-					n=init_iters,
-					callbacks=callbacks,
-					progressbar=True)
-			else:
-				vi.approx.hist = vi.hist
-			assert len(vi.approx.hist)>0, "The VI approximation is empty!\n Set init_refine=True"
+				# Save the initialisation so that later runs can reuse or refine it.
+				Initialization.save(self.file_start,Initialization.state(vi,
+					init_data["method"] if init_data is not None else init_method,
+					config_text,Initialization.join_trackers(tracker_old,tracker_new),fit_starts,iterations))
 			approx = vi.approx
-
-			# Save initialization to disk so future runs can reuse it.
-			vi.kalkayotl_configuration = config_text
-			with open(self.file_start, "wb") as out_file:
-				dill.dump(vi, out_file)
+			approx.hist = vi.hist
+			tracker_all = Initialization.join_trackers(tracker_old,tracker_new)
+			init_record.update({"iterations":int(iterations),"refined":bool(init_data is not None and fit_iters > 0)})
+			self.configuration["run"]["initialization"] = init_record
+			self._write_configuration()
 			#===========================================================
 
-			#------------- Plot the ADVI loss ----------------
+			#------------- Plot the initialisation history ----------------
+			# Mean and std tracks (thinned) and the negative ELBO of all the fits so far;
+			# dotted lines mark where each refinement started.
 			fig = plt.figure(figsize=(16, 9))
 			mu_ax = fig.add_subplot(221)
 			std_ax = fig.add_subplot(222)
@@ -1506,11 +1552,18 @@ class Inference:
 			std_ax.set_title("Std track")
 			hist_ax.set_title("Negative ELBO track")
 			hist_ax.set_yscale("log")
-			hist_ax.plot(approx.hist)
-			if init_tracker:
-				mu_ax.plot(tracker["mean"])
-				std_ax.plot(tracker["std"])
-			plt.savefig(self.file_vi_loss)
+			hist_ax.plot(np.arange(1,len(approx.hist)+1),approx.hist)
+			if tracker_all is not None:
+				mu_ax.plot(tracker_all[0],tracker_all[1])
+				std_ax.plot(tracker_all[0],tracker_all[2])
+			for start in fit_starts[1:]:
+				# Start of each refinement
+				for ax in [mu_ax,std_ax,hist_ax]:
+					ax.axvline(start,color="grey",linestyle=":",linewidth=1)
+			for ax in [mu_ax,std_ax,hist_ax]:
+				ax.set_xlabel("Iteration")
+			with Initialization.atomic_path(self.file_vi_loss) as tmp:
+				plt.savefig(tmp)
 			plt.close()
 			#--------------------------------------------------
 
@@ -1531,7 +1584,7 @@ class Inference:
 
 			#=================== Sampling ==================================================
 			if nuts_sampler.lower() in ["advi","fullrank_advi","svgd"]:
-				print("WARNING: Sampling posterior with the existing method in Initialization.pkl file!")
+				print("WARNING: Sampling posterior with the variational method of the initialisation!")
 				traces = []
 				for chain in np.arange(chains):
 					print("sampling chain: {0}".format(chain))
@@ -1621,7 +1674,8 @@ class Inference:
 			#--------- Save with arviz ------------
 			print("Saving posterior samples ...")
 			trace.attrs[Configuration.ATTRIBUTE] = config_text
-			trace.to_netcdf(self.file_chains)
+			with Initialization.atomic_path(self.file_chains) as tmp:
+				trace.to_netcdf(tmp)
 			#-------------------------------------
 			del trace
 			#================================================================================
@@ -1641,7 +1695,8 @@ class Inference:
 						model=self.Model)
 			print("Saving prior predictive ...")
 			prior_pred.attrs[Configuration.ATTRIBUTE] = config_text
-			prior_pred.to_netcdf(self.file_prior)
+			with Initialization.atomic_path(self.file_prior) as tmp:
+				prior_pred.to_netcdf(tmp)
 			#---------------------------------------------
 
 		print("Sampling done!")

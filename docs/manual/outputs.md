@@ -10,7 +10,7 @@ Every step updates `Run_configuration.json`, the record of the run: versions, ar
 : `Identifiers.csv`, the identifiers of the sources used, in the order of the model; `Observations.nc`, the observed data after the corrections.
 
 {py:meth}`~kalkayotl.inference.Inference.run`
-: `Initialization.pkl`, the variational approximation used to initialise the chains, and `Initialization.png`, the history of its fit; `Chains.nc`, the posterior samples; `Prior.nc`, the prior predictive samples (with `prior_predictive=True`).
+: `Initialization.npz`, the variational approximation used to initialise the chains and the history of its fit, and `Initialization.png`, the plot of that history; `Chains.nc`, the posterior samples; `Prior.nc`, the prior predictive samples (with `prior_predictive=True`).
 
 {py:meth}`~kalkayotl.inference.Inference.plot_chains`
 : `Traces.pdf`, trace plots of the population parameters (and of chosen sources).

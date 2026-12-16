@@ -30,5 +30,6 @@ api/gaia
 api/models
 api/transformations
 api/configuration
+api/initialization
 api/functions
 ```

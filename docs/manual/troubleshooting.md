@@ -4,7 +4,11 @@ The most common problems you may face while running Kalkayotl are listed below.
 
 ## `RuntimeError: Chain failed.`
 
-This is generally caused by a zero derivative in a random variable. In most cases it is solved by running the code again, so that the chains start from other points of parameter space. `Chains.nc` is only written when the sampling finishes, so there is nothing to delete for the chains themselves. The initialisation, however, is reused: if the initialisation failed, diverged or was stopped, delete `Initialization.pkl` from the output directory, otherwise the next run starts from it. Delete it too if you want the chains to start from a new initial solution.
+This is generally caused by a zero derivative in a random variable. In most cases it is solved by running the code again, so that the chains start from other points of parameter space. `Chains.nc` is only written when the sampling finishes, so there is nothing to delete for the chains themselves. The initialisation, however, is reused: if it diverged, delete `Initialization.npz` from the output directory, otherwise the next run starts from it. Delete it too if you want the chains to start from a new initial solution. If it had not converged, run again with `init_refine=True` to continue it.
+
+## Interrupted runs and full disks
+
+A run that is killed, or stopped by a full disk, can simply be launched again: no output is ever left half-written under its final name, and an unreadable file is renamed to `<name>.unreadable` and made again (see {ref}`safe-outputs`).
 
 ## Low effective sample size and divergences
 
@@ -21,7 +25,7 @@ Possible solutions:
 
 ## Execution killed by the system
 
-In stellar systems with a few hundred stars, the `fullrank_advi` initialisation may use too much memory, and the system kills the process. In such cases pass `init_tracker=False` to `run()`, which avoids keeping in memory the history of the mean and standard deviation of the parameters. If this still fails, use `init_method="advi"` (the default of `run()`).
+In stellar systems with a few hundred stars, the `fullrank_advi` initialisation may use too much memory, and the system kills the process. In such cases pass `init_tracker=False` to `run()`, which skips recording the history of the mean and standard deviation of the parameters. If this still fails, use `init_method="advi"` (the default of `run()`).
 
 ## `run()` stops because the configuration differs
 

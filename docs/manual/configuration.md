@@ -21,7 +21,7 @@ The file is built step by step: each call to `load_data`, `setup` and `run` upda
 
 ## Checks on reused outputs
 
-A copy of the configuration is stored in `Chains.nc`, `Prior.nc` and `Initialization.pkl`. When {py:meth}`~kalkayotl.inference.Inference.run` finds these files, it compares their configuration with the current one (the `init`, `load_data` and `setup.resolved` sections, ignoring the output directory, the printing precision and the path of the data file, which is compared through its checksum) and:
+A copy of the configuration is stored in `Chains.nc`, `Prior.nc` and `Initialization.npz`. When {py:meth}`~kalkayotl.inference.Inference.run` finds these files, it compares their configuration with the current one (the `init`, `load_data` and `setup.resolved` sections, ignoring the output directory, the printing precision and the path of the data file, which is compared through its checksum) and:
 
 - stops with an error listing the differences if the data, the corrections or the prior differ (`on_mismatch="error"`, the default);
 - reuses the files anyway with `run(..., on_mismatch="warn")`; the differences are then listed under `mismatch` in the JSON;

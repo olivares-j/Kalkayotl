@@ -1,5 +1,13 @@
 # Changes
 
+## Unreleased
+
+- The initialisation is stored in `Initialization.npz` (a few MB) instead of `Initialization.pkl`, which reached several GB because PyMC kept the full history of the tracker in it. It keeps the loss history and a float32 history of the mean and standard deviation (about 2000 iterations of each fit), and is independent of the PyMC version. Existing `Initialization.pkl` files are converted on first use and removed.
+- `init_refine` now defaults to `False`: an existing initialisation is used as it is, and refined only with `init_refine=True`. It used to fail when no initialisation existed.
+- `Initialization.png` shows the history of all the fits, with the start of each refinement marked.
+- All outputs are written to a temporary file and renamed when complete, so interrupted runs never leave truncated files. Unreadable outputs are renamed to `*.unreadable` and made again.
+- The SVGD initialisation (`init_method="svgd"`) now works (it stopped because SVGD records no loss history).
+
 ## 2.3.0
 
 - Runs on PyMC ≥ 6.4 and ArviZ ≥ 1.3, and requires Python 3.12 to 3.14. Use version 2.2 (branch `v2.0`) for PyMC 5 and ArviZ 0.x. The models are unchanged.

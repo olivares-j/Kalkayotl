@@ -67,7 +67,7 @@ Scientific Python
   - **pandas**: [McKinney (2010)](https://doi.org/10.25080/Majora-92bf1922-00a), *Proceedings of the 9th Python in Science Conference*, 56–61.
   - **Matplotlib**: [Hunter (2007)](https://doi.org/10.1109/MCSE.2007.55), *Computing in Science & Engineering* 9(3), 90–95.
   - **h5py**, for `Samples.h5`: Collette (2013), *Python and HDF5*, O'Reilly; <https://www.h5py.org>.
-  - **dill**, for `Initialization.pkl`: [McKerns et al. (2011)](https://arxiv.org/abs/1202.1056).
+  - **dill**, to read the `Initialization.pkl` files of earlier versions: [McKerns et al. (2011)](https://arxiv.org/abs/1202.1056).
 
 Gaia
 
