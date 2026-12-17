@@ -37,14 +37,30 @@ Releases:
 		  Babusiaux et al. 2023, A&A 674, A32, Sect. 2.1, Fig. 8 (uncertainties).
 		- Angular covariance: Lindegren et al. 2021, A&A 649, A2, Eqs. (24)-(25).
 	"dr4" : Gaia DR4 recipes.
-		- Parallax bias: the per-source tentative_parallax_bias column
-		  (Lindegren et al. 2026, A&A, doi:10.1051/0004-6361/202661211).
+		- Parallax bias: the per-source tentative_parallax_bias column of
+		  Lindegren et al. 2026, "Gaia Data Release 4. A tentative recipe for the
+		  parallax bias versus magnitude, colour, and position", A&A (in press),
+		  doi:10.1051/0004-6361/202661211.
 		- Hot-star radial velocities: flagged with the thresholds of
 		  Blomme et al. 2026 (Sect. 4.5).
-		- Angular covariance of parallaxes: Lindegren et al. 2026, App. E,
-		  Eqs. (E.4)-(E.14).
-		- Angular covariance of proper motions: provisional, the DR3 function
-		  scaled by pm_cov_scale (Hernandez et al. 2026, Table 12).
+		- Angular covariance of the parallax systematics that remain after
+		  subtracting the bias: Lindegren et al. 2026, App. E, Eqs. (E.4)-(E.14).
+		  It reproduces their Table 5 (RMS of 2.0-4.8 muas for G* <= 17). Their
+		  Sect. 6.3 states that the formal uncertainty of the bias function
+		  (sigma_Z) is already contained in this covariance.
+		- Angular covariance of the proper-motion systematics: no DR4 function
+		  has been published. The DR3 function (Lindegren et al. 2021, A&A 649,
+		  A2, Eq. 25) is scaled by pm_cov_scale, the squared ratio of the DR4 and
+		  DR3 RMS of the quasar proper-motion systematics in Table 12 of
+		  Hernandez et al. 2026, "Gaia Data Release 4: The astrometric solution",
+		  arXiv:2612.03167: (3.2/8.0)^2 = 0.16 on scales > 10 deg and
+		  (4.1/13.4)^2 = 0.094 on scales > 1 deg (their Sect. 7.5 quotes an RMS
+		  reduced by a factor 0.3-0.4).
+		- Uncertainty inflation (not applied by default): eta ~ 1.07 for the
+		  parallaxes (Lindegren et al. 2026, Sect. 6.3, from quasars). Hernandez
+		  et al. 2026 (Sect. 7.4) find the formal uncertainties generally
+		  underestimated by 1.05-1.3, but give no general prescription and no
+		  value specific to the proper motions.
 		The magnitude-dependent RV offset and the RV uncertainty correction are
 		already applied in the DR4 archive (Blomme et al. 2026, App. B.3).
 '''
@@ -74,19 +90,25 @@ DEFAULT_ARGS = {
 	"dr4":{
 		"corr_func":"Lindegren+2026",
 		"missing_bias":"median",      # "median", "drop" or "error"
-		"sigma_Z":0.0016,             # [mas] formal bias uncertainty, Lindegren+2026 Table 5
+		"sigma_Z":0.0,                # [mas] Lindegren+2026 Sect. 6.3: the bias uncertainty is already contained
+		                              # in the Eq. (E.14) covariance and must not be added separately.
+		                              # (Was 0.0016, sigma_Z,1 at G*=20 of their Table 5, until 17 Dec 2026.)
 		"bias_units":"mas",           # units of tentative_parallax_bias: "mas" or "uas"
 		"inflation":{"parallax":1.0,"pm":1.0},
 		"hot_rv":"drop",              # "drop", "inflate" or "keep" (all_source_rvs input only)
 		"sigma_hot":None,             # [km/s] extra RV error when hot_rv="inflate"
-		"pm_cov_scale":0.16,          # variance ratio DR4/DR3 of PM systematics (0.094-0.16)
+		"pm_cov_scale":0.16,          # DR4/DR3 variance ratio of the PM systematics: squared RMS ratios of the
+		                              # quasars in Hernandez+2026 Table 12 (0.16 at > 10 deg, 0.094 at > 1 deg)
 		"jitter_max":1e-6,            # [mas^2] largest diagonal term allowed
 		},
 	}
 
 #------ Published values reported (not applied) ----------------
 PUBLISHED_INFLATION = {
-	"dr4":{"parallax":1.07,"pm":1.3}, # Lindegren+2026 Sect. 6.3 and Table C.1
+	"dr4":{"parallax":1.07}, # eta of Lindegren+2026 Sect. 6.3 (quasars). No value published for the PMs.
+	}
+PUBLISHED_INFLATION_NOTE = {
+	"dr4":"Formal uncertainties are generally underestimated by 1.05-1.3 (Hernandez et al. 2026, Sect. 7.4).",
 	}
 
 #------ Cantat-Gaudin & Brandt 2021, Table 1 [G_min, G_max, wX, wY, wZ] in muas/yr --
@@ -556,8 +578,8 @@ def apply_corrections(data,release,dimension,zero_points=None,release_args=None)
 					data[col] *= inflation[key]
 			print("Inflating {0} uncertainties by {1}.".format(key,inflation[key]))
 	if release in PUBLISHED_INFLATION and all(v == 1.0 for v in inflation.values()):
-		print("NOTE: formal uncertainties not inflated. Published {0} values: {1}.".format(
-			release,PUBLISHED_INFLATION[release]))
+		print("NOTE: formal uncertainties not inflated. Published {0} values: {1}. {2}".format(
+			release,PUBLISHED_INFLATION[release],PUBLISHED_INFLATION_NOTE.get(release,"")))
 	report["inflation"] = dict(inflation)
 	#==================================================================
 
@@ -575,11 +597,13 @@ def CovariancePM(a,case,scale=1.0):
 	case : str
 	    The covariance function: "Lindegren+2018" (Eq. 18 of Lindegren et al.
 	    2018), "Vasiliev+2019", "Lindegren+2020" (Eq. 25 of Lindegren et al. 2021,
-	    Gaia EDR3) or "Lindegren+2026". No covariance has been published for Gaia
-	    DR4, so "Lindegren+2026" uses the EDR3 function, scaled by ``scale``.
+	    Gaia EDR3) or "Lindegren+2026". No proper-motion covariance has been
+	    published for Gaia DR4 (Lindegren et al. 2026 treat only the parallaxes),
+	    so "Lindegren+2026" uses the EDR3 function, scaled by ``scale``.
 	scale : float, default 1.0
-	    Factor multiplying the covariance (the DR4/DR3 variance ratio
-	    ``pm_cov_scale`` for DR4).
+	    Factor multiplying the covariance. For DR4, ``pm_cov_scale``: the
+	    DR4/DR3 variance ratio derived from the quasar RMS of Table 12 of
+	    Hernandez et al. (2026, arXiv:2612.03167).
 
 	Returns
 	-------
@@ -604,7 +628,8 @@ def CovariancePM(a,case,scale=1.0):
 		V_mu(theta) = 292 muas^2 yr^-2 exp(-theta/12 deg).
 		The key "Lindegren+2020" is kept for backward compatibility (arXiv:2012.03380, Dec 2020).
 		For "Lindegren+2026" (DR4) no proper-motion covariance has been published:
-		the DR3 function is used, scaled by the variance ratio given in scale.
+		the DR3 function is used, scaled by the variance ratio given in scale
+		(squared DR4/DR3 RMS ratio of Hernandez et al. 2026, Table 12).
 		'''
 		result = 0.000292*np.exp(-a/12.0)
 
@@ -623,9 +648,16 @@ def _legendre(l,x):
 def lindegren26_parallax_covariance(theta,g_star,ecl_lat):
 	"""Angular covariance of the Gaia DR4 parallax systematics (Lindegren et al. 2026, App. E).
 
-	Covariance of the residual parallax systematics after subtracting the bias,
-	Eqs. (E.4)-(E.14). It depends on the angular separation, and on the G
-	magnitude and ecliptic latitude of each source.
+	Covariance of the parallax systematics that remain after subtracting
+	``tentative_parallax_bias``, Eqs. (E.4)-(E.14) of Lindegren et al. (2026,
+	A&A, doi:10.1051/0004-6361/202661211): a quasar term A (Legendre P4, P5
+	and damped P9) and a Magellanic-Cloud term B (damped J0), with amplitudes
+	that depend on the G magnitude and ecliptic latitude of each source. The
+	square root of the diagonal reproduces their Table 5 (2.0-4.8 muas for
+	G* <= 17, 5.7-10.7 muas at G* = 20). Following their Sect. 6.3, this
+	covariance already contains the formal uncertainty of the bias function.
+	The paper uses G*, which is brighter than ``phot_g_mean_mag`` by 0.00356
+	mag on average; ``phot_g_mean_mag`` is used here.
 
 	Parameters
 	----------
@@ -726,7 +758,9 @@ def covariances(theta,data,args,dimension):
 	"""Covariance matrices of the parallax and proper-motion systematics between sources.
 
 	The uncertainty of the zero point shared by all sources (``sigma_Z``) is added
-	to every pair of parallaxes.
+	to every pair of parallaxes. It is 0 by default for DR4 because Lindegren
+	et al. (2026, Sect. 6.3) state that this uncertainty is already contained
+	in their covariance (Eq. E.14).
 
 	Parameters
 	----------

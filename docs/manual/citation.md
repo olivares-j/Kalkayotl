@@ -72,6 +72,8 @@ Scientific Python
 Gaia
 
 : - **gaiadr3-zeropoint**, the Gaia DR3 parallax zero point: [Lindegren et al. (2021)](https://doi.org/10.1051/0004-6361/202039653), *Astronomy & Astrophysics* 649, A4.
+  - **Gaia DR4 parallax bias and the angular covariance of its parallax systematics**: [Lindegren et al. (2026)](https://doi.org/10.1051/0004-6361/202661211), *Astronomy & Astrophysics*, in press.
+  - **Gaia DR4 astrometric solution**, from which the scaling of the proper-motion covariance is derived: [Hernández et al. (2026)](https://arxiv.org/abs/2612.03167).
   - **PyGaia** (A. Brown), from which the coordinate transformations are adapted: <https://github.com/agabrown/PyGaia>.
 
 This manual is built with [Sphinx](https://www.sphinx-doc.org) and [MyST-Parser](https://myst-parser.readthedocs.io).

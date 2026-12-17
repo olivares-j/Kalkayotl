@@ -9,6 +9,8 @@
 - The SVGD initialisation (`init_method="svgd"`) now works (it stopped because SVGD records no loss history).
 - The degrees of freedom of the Student-t priors are truncated at ν ≥ 0.1: `nu` of the `"StudentT"` prior (hyper-parameter `min`) and, in the age model, those of the Student-t `kappa` (`nu_min`). For ν → 0 the prior-predictive draws divided by zero (an intermittent `ZeroDivisionError` with the numba backend, infinite values with the C backend). This is a small change of the model: age models with a Student-t `kappa` and `"StudentT"` models must be rerun, or their existing outputs reused with `on_mismatch="warn"`.
 - The prior predictive is redrawn in chunks when a draw fails, and its seed is recorded (`prior_sampling` in `Run_configuration.json`).
+- Corrected the references and the explanation of the DR4 corrections. The angular covariance of the parallax systematics is that of Lindegren et al. (2026, Appendix E); no covariance of the proper-motion systematics has been published for DR4, and `pm_cov_scale` is derived from Table 12 of Hernández et al. (2026). The only published DR4 inflation factor is 1.07 for the parallaxes (the value 1.3 for the proper motions had no source). 
+- DR4: `sigma_Z` now defaults to 0 (it was 0.0016 mas), because Lindegren et al. (2026, Sect. 6.3) state that the uncertainty of the bias function is already contained in the covariance of their Appendix E. This changes the parallax covariance: DR4 runs made before must be rerun, or their outputs reused with `on_mismatch="warn"` (or `release_args={"sigma_Z": 0.0016}` to reproduce them).
 - `Chains.nc` and `Prior.nc` that lack some of the model's variables (written in part, e.g. when the disk filled up) are renamed to `*.unreadable` and made again.
 
 ## 2.3.0

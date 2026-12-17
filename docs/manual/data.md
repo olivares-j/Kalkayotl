@@ -56,20 +56,22 @@ Required columns: `phot_g_mean_mag`, `nu_eff_used_in_astrometry`, `pseudocolour`
 Kalkayotl expects the columns of the Gaia DR4 **`gaia_source`** table, not those of `all_source_rvs`.
 
 - Parallax: the per-source `tentative_parallax_bias` is subtracted (`missing_bias` as for DR3; `bias_units` is `"mas"` or `"uas"`).
-- Angular covariance of the parallax systematics: Lindegren et al. (2026), Appendix E, which depends on the G magnitude and the ecliptic latitude of each source. The uncertainty of the shared zero point (`sigma_Z = 0.0016 mas`) is added to all parallax pairs.
-- Angular covariance of the proper-motion systematics: Gaia DR4 does not publish a covariance model, so the DR3 one is used, scaled by the DR4/DR3 variance ratio (`pm_cov_scale = 0.16`).
+- Angular covariance of the parallax systematics that remain after the bias is subtracted: Lindegren et al. (2026), Appendix E, Eqs. (E.4)–(E.14). It depends on the angular separation and on the G magnitude and ecliptic latitude of each source; its diagonal reproduces their Table 5 (2.0–4.8 µas for G ≤ 17, larger at low ecliptic latitudes). No separate zero-point uncertainty is added (`sigma_Z = 0`), because Lindegren et al. (2026, Sect. 6.3) state that the uncertainty of the bias function is already contained in the covariance of Appendix E.
+- Angular covariance of the proper-motion systematics: no covariance model has been published for DR4 (Lindegren et al. 2026 treat only the parallaxes). The DR3 function of Lindegren et al. (2021) is used, scaled by `pm_cov_scale = 0.16`. This is the square of the ratio of the DR4 and DR3 RMS of the proper-motion systematics of quasars on scales above 10° in Table 12 of Hernández et al. (2026); on scales above 1° the same ratio gives 0.094.
 - Radial velocities: the magnitude-dependent offset and the uncertainty correction are already applied in the DR4 archive, so nothing is re-applied. In `gaia_source` the radial velocities of hot stars that are not valid (Blomme et al. 2026) are already removed. If the input does carry `rv_template_teff` (i.e. it comes from `all_source_rvs`), the invalid hot-star velocities are removed by default, i.e. set as missing while the sources are kept (`release_args={"hot_rv": "drop"}`); `"keep"` keeps them, and `"inflate"` adds `sigma_hot` (km/s, no default) in quadrature to their uncertainties.
 
 Required columns: `tentative_parallax_bias`, `phot_g_mean_mag` and `ecl_lat` (the last two only if `indep_measures=False`); for 6D, also `grvs_mag`.
 
 ### Changing the defaults
 
-The defaults of each release are in `kalkayotl.Gaia.DEFAULT_ARGS` and can be changed with `release_args`. For example, the uncertainty inflation factors published by Lindegren et al. (2026) for DR4 are not applied by default; they can be set with
+The defaults of each release are in `kalkayotl.Gaia.DEFAULT_ARGS` and can be changed with `release_args`. For example, the uncertainties are not inflated by default. Lindegren et al. (2026, Sect. 6.3) find that the DR4 parallax uncertainties of quasars need a factor of about 1.07, which can be applied with
 
 ```python
 kal.load_data(file_data, release="dr4",
-              release_args={"inflation": {"parallax": 1.07, "pm": 1.3}})
+              release_args={"inflation": {"parallax": 1.07}})
 ```
+
+No factor has been published for the proper motions; Hernández et al. (2026, Sect. 7.4) find that the formal uncertainties are generally underestimated by a factor of 1.05–1.3, without a general prescription.
 
 The corrections actually applied, and how many sources each one affected, are recorded in `Run_configuration.json` (see {doc}`configuration`).
 

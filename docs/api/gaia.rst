@@ -30,7 +30,9 @@ Releases and defaults
       What to do with sources without parallax bias: ``"median"`` (they get the median of the
       others), ``"drop"`` or ``"error"``.
    ``sigma_Z``
-      Uncertainty of the zero point shared by all sources [mas]: 0 for DR3, 0.0016 for DR4.
+      Uncertainty of the zero point shared by all sources, added to every pair of parallaxes [mas]: 0 for
+      DR3 and DR4. For DR4, Lindegren et al. (2026, Sect. 6.3) state that it is already contained in the
+      covariance of their Appendix E.
    ``inflation``
       Factors multiplying the parallax and proper-motion uncertainties, ``{"parallax": 1.0, "pm": 1.0}``.
    ``pm_correction``, ``rv_corrections``
@@ -41,14 +43,28 @@ Releases and defaults
       (DR4, ``all_source_rvs`` input) Treatment of invalid hot-star radial velocities: ``"drop"``,
       ``"inflate"`` (adds ``sigma_hot`` km/s in quadrature) or ``"keep"``.
    ``pm_cov_scale``
-      (DR4) Variance ratio DR4/DR3 applied to the DR3 proper-motion covariance (0.16).
+      (DR4) Variance ratio DR4/DR3 applied to the DR3 proper-motion covariance (0.16): the squared ratio of
+      the RMS of the quasar proper-motion systematics on scales above 10° in Table 12 of Hernández et al.
+      (2026); 0.094 on scales above 1°.
    ``jitter_max``
       Largest diagonal term [mas²] added to make a covariance matrix positive definite.
 
 .. data:: PUBLISHED_INFLATION
 
    Published uncertainty inflation factors, reported but not applied by default:
-   ``{"dr4": {"parallax": 1.07, "pm": 1.3}}`` (Lindegren et al. 2026).
+   ``{"dr4": {"parallax": 1.07}}`` (Lindegren et al. 2026, Sect. 6.3). No factor has been published for the
+   DR4 proper motions.
+
+References
+----------
+
+- Lindegren, L., Torra, F., Ramos-Lerate, M., et al. 2026, Gaia Data Release 4. A tentative recipe for the
+  parallax bias versus magnitude, colour, and position, A&A, in press,
+  `doi:10.1051/0004-6361/202661211 <https://doi.org/10.1051/0004-6361/202661211>`_.
+- Hernández, J., Lindegren, L., Klioner, S., et al. 2026, Gaia Data Release 4: The astrometric solution,
+  `arXiv:2612.03167 <https://arxiv.org/abs/2612.03167>`_.
+- Lindegren, L., Klioner, S. A., Hernández, J., et al. 2021, Gaia Early Data Release 3: The astrometric
+  solution, A&A 649, A2, `doi:10.1051/0004-6361/202039709 <https://doi.org/10.1051/0004-6361/202039709>`_.
 
 Input columns and parameters
 ----------------------------

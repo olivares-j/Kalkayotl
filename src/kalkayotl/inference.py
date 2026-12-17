@@ -310,7 +310,7 @@ class Inference:
 		    the columns of the ``gaia_source`` table are expected.
 		release_args : dict, optional
 		    Overrides of the release defaults (see ``kalkayotl.Gaia.DEFAULT_ARGS``),
-		    e.g. ``{"inflation": {"parallax": 1.07, "pm": 1.3}}``.
+		    e.g. ``{"inflation": {"parallax": 1.07}}``.
 		zero_points : dict, optional
 		    Constant offsets subtracted from each observable, e.g.
 		    ``{"parallax": -0.017}``. Only with ``release=None``.
