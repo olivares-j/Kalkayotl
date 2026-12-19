@@ -3159,7 +3159,7 @@ class Inference:
 			df_tmp.set_index(data.coords["source_id"].values,inplace=True)
 			df_tmp.columns = pn.MultiIndex.from_product(
 				[[coord.values.tolist()], df_tmp.columns])
-			df_tmp = df_tmp.stack(sort=False,future_stack=False)
+			df_tmp = df_tmp.stack(future_stack=True).dropna()
 			tmps.append(df_tmp)
 
 
@@ -3170,7 +3170,7 @@ class Inference:
 		df_tmp.set_index(data.coords["source_id"].values,inplace=True)
 		df_tmp.columns = pn.MultiIndex.from_product(
 			[["distance"], df_tmp.columns])
-		df_tmp = df_tmp.stack(sort=False,future_stack=False)
+		df_tmp = df_tmp.stack(future_stack=True).dropna()
 		tmps.append(df_tmp)
 
 		df_source = pn.concat(tmps,axis=1,ignore_index=False)
