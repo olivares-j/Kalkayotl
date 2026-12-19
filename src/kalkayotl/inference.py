@@ -1144,6 +1144,12 @@ class Inference:
 					# so the configuration of the other models is unchanged)
 					self.hyper["kappa"]["nu_min"] = float(self.hyper["kappa"].get("nu_min",0.1))
 					assert self.hyper["kappa"]["nu_min"] > 0.0, "Error: The nu_min of the kappa hyper_parameter must be positive!"
+					# 18 Dec 2026: optional fixed degrees of freedom (no prior on kappa_nu); None keeps the prior
+					# (the key is added only when given, so the configuration of existing runs is unchanged)
+					if self.hyper["kappa"].get("nu",None) is not None:
+						self.hyper["kappa"]["nu"] = float(self.hyper["kappa"]["nu"])
+						assert self.hyper["kappa"]["nu"] >= self.hyper["kappa"]["nu_min"], \
+							"Error: The fixed nu of the kappa hyper_parameter must be >= nu_min!"
 
 				#---------------------------------------------------------------------------------------------------------------------------------
 				kappa_loc = "{0:1.3f}".format(self.hyper["kappa"]["loc"])
@@ -1157,6 +1163,8 @@ class Inference:
 					if self.hyper["kappa"]["distribution"] == "StudentT":
 						kappa_nu  = "~Gamma(alpha=2,beta={0}) truncated at >= {1}".format(
 										self.hyper["kappa"]['beta'],self.hyper["kappa"]["nu_min"])
+						if self.hyper["kappa"].get("nu",None) is not None:   # 18 Dec 2026: fixed nu
+							kappa_nu = "{0} (fixed)".format(self.hyper["kappa"]["nu"])
 						if self.hyper["kappa"]["parametrization"] == "central":
 							print("kappa ~ StudentT(nu={0},loc={1},scl={2}) [km.s-1.pc-1]".format(kappa_nu,kappa_loc,kappa_scl))
 						else:

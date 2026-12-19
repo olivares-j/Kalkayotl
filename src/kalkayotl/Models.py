@@ -1328,8 +1328,15 @@ class Model6D_age(Model):
 			# kappa_nu is truncated at hyper["kappa"]["nu_min"] (default 0.1): for nu -> 0 the
 			# chi-square draw behind the Student-t underflows to 0 and the prior predictive divides by zero.
 			# Previous version: kappa_nu = pm.Gamma("kappa_nu",alpha=2,beta=hyper["kappa"]["beta"])
-			kappa_nu = pm.Truncated("kappa_nu",pm.Gamma.dist(alpha=2,beta=hyper["kappa"]["beta"]),
-							lower=hyper["kappa"]["nu_min"])
+			# kappa_nu = pm.Truncated("kappa_nu",pm.Gamma.dist(alpha=2,beta=hyper["kappa"]["beta"]),
+			# 				lower=hyper["kappa"]["nu_min"])   # Previous version (until 18 Dec 2026)
+			# 18 Dec 2026: optional fixed degrees of freedom, hyper["kappa"]["nu"] (e.g. 1.0: Cauchy).
+			# Without "nu" the prior is the truncated Gamma, as before.
+			if hyper["kappa"].get("nu",None) is not None:
+				kappa_nu = pm.Deterministic("kappa_nu",pytensor.shared(float(hyper["kappa"]["nu"])))
+			else:
+				kappa_nu = pm.Truncated("kappa_nu",pm.Gamma.dist(alpha=2,beta=hyper["kappa"]["beta"]),
+								lower=hyper["kappa"]["nu_min"])
 			# Check https://github.com/stan-dev/stan/wiki/prior-choice-recommendations
 			if hyper["kappa"]["parametrization"] == "central":
 				kappa = pm.StudentT("kappa",nu=kappa_nu,mu=kappa_mu,sigma=kappa_sigma,
