@@ -2235,8 +2235,13 @@ class Inference:
 		#--------------------------------------
 
 		#------------------ Sample --------------------------------
+		# Evenly thinned subset across all the (merged) chains.
+		# Previously the last n_samples draws of the merged array:
+		# if n_samples is not None:
+		# 	idx = np.arange(srcs.shape[1]-n_samples,srcs.shape[1])
+		# 	srcs = srcs[:,idx]
 		if n_samples is not None:
-			idx = np.arange(srcs.shape[1]-n_samples,srcs.shape[1])
+			idx = self._thin_indices(srcs.shape[1],n_samples)
 			srcs = srcs[:,idx]
 		#-----------------------------------------------------------
 		#=====================================================================
@@ -2342,9 +2347,12 @@ class Inference:
 		cors = cors.reshape((ng,nc*ns,nd,nd))
 		#------------------------------------
 
-		#--------------- Take sample the last n_samplpes ------------
+		#--------------- Evenly thinned subset (see sources) ---------
+		# Previously the last n_samples draws:
+		# if n_samples is not None:
+		# 	idx = np.arange(locs.shape[1]-n_samples,locs.shape[1])
 		if n_samples is not None:
-			idx = np.arange(locs.shape[1]-n_samples,locs.shape[1])
+			idx = self._thin_indices(locs.shape[1],n_samples)
 
 			amps = amps[:,idx]
 			locs = locs[:,idx]
@@ -2363,61 +2371,181 @@ class Inference:
 
 		return srcs,amps,locs,covs
 
+	@staticmethod
+	def _thin_indices(n_total,n_samples):
+		"""Indices of ``n_samples`` draws evenly spread over ``n_total`` merged draws.
+
+		Parameters
+		----------
+		n_total : int
+		    Number of draws (all chains merged).
+		n_samples : int
+		    Number of draws wanted; all of them if it is not smaller than ``n_total``.
+
+		Returns
+		-------
+		ndarray of int
+		"""
+		if n_samples >= n_total:
+			return np.arange(n_total)
+		return np.unique(np.round(np.linspace(0,n_total-1,n_samples)).astype(int))
+
+	@staticmethod
+	def _mixture_log_likelihood(srcs,amps,locs,covs,use_prior=True,chunk_size=500):
+		"""Log-likelihood of each source under each mixture component, draw by draw.
+
+		Vectorised over sources and components; the draws are processed in chunks
+		to limit memory.
+
+		Parameters
+		----------
+		srcs : ndarray, shape (n_sources, n_draws, n_dims)
+		    Latent source values.
+		amps : ndarray, shape (n_components, n_draws)
+		    Component weights.
+		locs : ndarray, shape (n_components, n_draws, n_dims)
+		    Component locations.
+		covs : ndarray, shape (n_components, n_draws, n_dims, n_dims)
+		    Component covariances (in 1D, shape (n_components, n_draws, 1)).
+		use_prior : bool, default True
+		    Add the logarithm of the (normalised) weights.
+		chunk_size : int, default 500
+		    Number of draws processed at once.
+
+		Returns
+		-------
+		ndarray, shape (n_sources, n_draws, n_components)
+		"""
+		n,ns,nd = srcs.shape
+		ng = locs.shape[0]
+		if covs.ndim == 3:
+			# 1D: _extract gives the variances, shape (n_components, n_draws, 1)
+			covs = covs[...,None]
+		log_lk = np.empty((n,ns,ng))
+		eye = np.eye(nd)
+		log_2pi = nd*np.log(2.*np.pi)
+		for a in range(0,ns,chunk_size):
+			b = min(a+chunk_size,ns)
+			#-------- Cholesky factors (ng, s, nd, nd) -------------
+			cov = covs[:,a:b]
+			try:
+				chol = np.linalg.cholesky(cov)
+			except np.linalg.LinAlgError:
+				# Nearly singular covariances: add a small relative jitter
+				scale = np.trace(cov,axis1=-2,axis2=-1)[...,None,None]/nd
+				chol = np.linalg.cholesky(cov + 1e-10*scale*eye)
+			log_det = 2.*np.log(np.diagonal(chol,axis1=-2,axis2=-1)).sum(axis=-1) # (ng, s)
+			#------------------------------------------------------
+
+			#-------- Mahalanobis distances (n, ng, s) -------------
+			diff = srcs[:,None,a:b,:] - locs[None,:,a:b,:]           # (n, ng, s, nd)
+			z = np.linalg.solve(chol[None],diff[...,None])[...,0]    # (n, ng, s, nd)
+			maha = np.sum(z**2,axis=-1)
+			#------------------------------------------------------
+
+			lk = -0.5*(maha + log_det[None] + log_2pi)                # (n, ng, s)
+			if use_prior:
+				w = amps[:,a:b]/np.sum(amps[:,a:b],axis=0,keepdims=True)
+				with np.errstate(divide="ignore"):
+					lk = lk + np.log(w)[None]
+			log_lk[:,a:b,:] = np.moveaxis(lk,1,2)
+		return log_lk
+
 	def _classify(self,srcs,amps,locs,covs,names_groups,
 		save_probabilities=False,
-		use_prior=False):
-		'''
-		Obtain the class of each source at each chain step
-		'''
+		use_prior=True,
+		min_prob=None):
+		"""Assigns each source to a mixture component and computes its membership probabilities.
+
+		For every posterior draw the responsibility of each component,
+		p(component | source) = w_k N(x | mu_k, Sigma_k) / sum_j w_j N(x | mu_j, Sigma_j),
+		is computed from the latent source values; the membership probability is
+		its mean over the draws. The label is the component of highest membership
+		probability, and ``label_frac`` is the fraction of draws in which that
+		component has the highest responsibility.
+
+		Parameters
+		----------
+		srcs, amps, locs, covs : ndarray
+		    Output of :meth:`_extract`.
+		names_groups : list of str
+		    Names of the components.
+		save_probabilities : bool, default False
+		    Also write the responsibilities of every draw to ``Sources_probabilities.csv``.
+		use_prior : bool, default True
+		    Include the component weights (standard mixture responsibilities). With
+		    False the weights are replaced by equal ones.
+		min_prob : float, optional
+		    Sources whose highest membership probability is below this value get the
+		    label "uncertain" (group -1). Default: no threshold.
+
+		Notes
+		-----
+		With NUTS, chains may exchange the component labels (label switching);
+		use a single chain if they do. With the variational samplers
+		("advi", "fullrank_advi", "svgd") every chain continues the same
+		approximation, so the labels do not switch between chains.
+
+		Sets ``self.df_groups`` with columns ``group``, ``label``, ``prob_<name>``
+		(one per component) and ``label_frac`` (mixture models only), and keeps the
+		responsibilities, shape (n_sources, n_draws, n_components), in
+		``self._responsibilities`` for :meth:`_responsibility_statistics`.
+		"""
 		print("Classifying sources ...")
 
+		names_groups = list(names_groups)
 		if "GMM" in self.prior:
-			#------- Swap axes -----------------
-			pos_amps = np.swapaxes(amps,0,1)
-			pos_locs = np.swapaxes(locs,0,1)
-			pos_covs = np.swapaxes(covs,0,1)
-			#-----------------------------------
+			#----------- Responsibilities (n, ns, ng) --------------------
+			log_lk = self._mixture_log_likelihood(srcs,amps,locs,covs,use_prior=use_prior)
+			log_norm = logsumexp(log_lk,axis=2,keepdims=True)
+			resp = np.exp(log_lk - log_norm)
+			#--------------------------------------------------------------
 
-			pos_amps = pos_amps if use_prior else np.ones_like(pos_amps)
+			#----------- Membership probabilities and labels ---------------
+			prob = resp.mean(axis=1)                                   # (n, ng)
+			idx = np.argmax(prob,axis=1)
+			best_draw = np.argmax(resp,axis=2)                         # (n, ns)
+			label_frac = np.mean(best_draw == idx[:,None],axis=1)
+			grps = np.array([names_groups[i] for i in idx],dtype=object)
+			idx = idx.astype(int)
+			if min_prob is not None:
+				uncertain = prob.max(axis=1) < min_prob
+				idx[uncertain] = -1
+				grps[uncertain] = "uncertain"
+				print("{0} sources with membership probability below {1} labelled uncertain.".format(
+					np.sum(uncertain),min_prob))
+			#--------------------------------------------------------------
 
-			#------ Loop over sources ----------------------------------
-			log_lk = np.zeros((srcs.shape[0],pos_amps.shape[0],pos_amps.shape[1]))
-			if self.D == 1:
-				for i,src in enumerate(srcs):
-					for j,(dt,amps,locs,covs) in enumerate(zip(src,pos_amps,pos_locs,pos_covs)):
-						for k,(amp,loc,scl) in enumerate(zip(amps,locs,np.sqrt(covs))):
-							log_lk[i,j,k] = st.norm.logpdf(dt,loc=loc,scale=scl) + np.log(amp)
-			else:
-				for i,src in enumerate(srcs):
-					for j,(dt,amps,locs,covs) in enumerate(zip(src,pos_amps,pos_locs,pos_covs)):
-						for k,(amp,loc,cov) in enumerate(zip(amps,locs,covs)):
-							log_lk[i,j,k] = st.multivariate_normal(mean=loc,cov=cov,
-												allow_singular=True).logpdf(dt) + np.log(amp)
-			
-			#------------- Compute membership probabilities and save them ---------------------------------------
+			data = {"group":idx,"label":grps}
+			for k,name in enumerate(names_groups):
+				data["prob_"+str(name)] = prob[:,k]
+			data["label_frac"] = label_frac
+
+			#------- Kept for the statistics of the probabilities ----------
+			self._responsibilities = resp
+			self._names_responsibilities = names_groups
+			#--------------------------------------------------------------
+
+			#------------- Per-draw responsibilities (optional) ------------
 			if save_probabilities:
+				n,ns,ng = resp.shape
 				df_probs = pn.DataFrame(
-					data=log_lk.reshape((-1,pos_amps.shape[1])),
-					index=pn.MultiIndex.from_product([self.ID,np.arange(pos_amps.shape[0],dtype=int)],
+					data=log_lk.reshape((-1,ng)),
+					index=pn.MultiIndex.from_product([self.ID,np.arange(ns,dtype=int)],
 							names=["source_id","sample"]),
 					columns=names_groups)
-				df_probs["logsumexp"] = logsumexp(df_probs.to_numpy(),axis=1)
-				for name in names_groups:
-					df_probs["prob_"+name] = df_probs.apply(lambda x: np.exp(x[name]-x["logsumexp"]),axis=1)
-				
-				df_probs["group"] = df_probs[["prob_"+name for name in names_groups]].apply(np.argmax,axis=1)
+				df_probs["logsumexp"] = log_norm.reshape(-1)
+				for k,name in enumerate(names_groups):
+					df_probs["prob_"+str(name)] = resp[:,:,k].reshape(-1)
+				df_probs["group"] = best_draw.reshape(-1)
 				df_probs["label"] = df_probs["group"].map({i:val for i,val in enumerate(names_groups)})
 				df_probs.to_csv(self.dir_out +"/Sources_probabilities.csv")
-			#-----------------------------------------------------------------------------------------------------
-
-			idx = st.mode(log_lk.argmax(axis=2),axis=1,keepdims=True)[0].flatten()
-
+			#--------------------------------------------------------------
 		else:
 			idx = np.zeros(len(self.ID),dtype=np.int32)
+			data = {"group":idx,"label":[names_groups[i] for i in idx]}
 
-		grps = [names_groups[i] for i in idx]
-
-		self.df_groups = pn.DataFrame(data={"group":idx,"label":grps},index=self.ID)
+		self.df_groups = pn.DataFrame(data=data,index=self.ID)
 		self.df_groups.index.set_names(self.id_name,inplace=True)
 
 	def _kinematic_indices(self,group="posterior",chains=None,n_samples=None):
@@ -2628,7 +2756,7 @@ class Inference:
 		assert n_samples <= self.ds_posterior.sizes["draw"], msg_n
 
 		def label_mapper(label):
-			return groups_kwargs["mapper"][label]
+			return groups_kwargs["mapper"].get(label,label)
 
 		print("Plotting model ...")
 
@@ -2655,8 +2783,14 @@ class Inference:
 		#-----------------------------------------------------------------------------------
 
 		#---------- Classify sources -------------------
+		# With all the posterior draws, as save_statistics, not only the plotted ones.
+		# Previously:
+		# if not hasattr(self,"df_groups"):
+		# 	self._classify(pos_srcs,pos_amps,pos_locs,pos_covs,names_groups)
 		if not hasattr(self,"df_groups"):
-			self._classify(pos_srcs,pos_amps,pos_locs,pos_covs,names_groups)
+			cls_srcs,cls_amps,cls_locs,cls_covs = self._extract(group="posterior",chains=chains)
+			self._classify(cls_srcs,cls_amps,cls_locs,cls_covs,names_groups)
+			del cls_srcs,cls_amps,cls_locs,cls_covs
 		#------------------------------------------------
 
 		#-- Sources mean and standard deviation ---------
@@ -2680,10 +2814,12 @@ class Inference:
 			norm_vel = lambda x:x
 			#--------------------------------------------------------
 
-			#------- Colors of sources --------------
+			#------- Colors of sources (uncertain ones in grey) --------
 			srcs_clr_pos = cmap_pos(norm_pos(groups))
 			srcs_clr_vel = cmap_vel(norm_vel(groups))
-			#----------------------------------------
+			srcs_clr_pos[groups < 0] = matplotlib.colors.to_rgba("grey")
+			srcs_clr_vel[groups < 0] = matplotlib.colors.to_rgba("grey")
+			#----------------------------------------------------------
 
 		else:
 			#--------- Kinematic indices ------------------------------
@@ -2793,10 +2929,10 @@ class Inference:
 		if "GMM" in self.prior:
 			source_mrkr =  [mlines.Line2D([], [], 
 								marker=source_kwargs["marker"], color="w", 
-								markerfacecolor=cmap_pos(norm_pos(row["group"])), 
+								markerfacecolor=(cmap_pos(norm_pos(row["group"])) if row["group"] >= 0 else "grey"), 
 								markersize=5,
 								label=label_mapper(row["label"])) 
-								for i,row in self.df_groups.drop_duplicates().iterrows()] 
+								for i,row in self.df_groups[["group","label"]].drop_duplicates().iterrows()] 
 		else:
 			source_mrkr =  [mlines.Line2D([], [], marker=source_kwargs["marker"], color="w", 
 						  markerfacecolor=source_kwargs["color"], 
@@ -2904,10 +3040,10 @@ class Inference:
 				source_mrkr =  [mlines.Line2D([], [], 
 								marker=source_kwargs["marker"],
 								color="w", 
-								markerfacecolor=cmap_vel(norm_vel(row["group"])), 
+								markerfacecolor=(cmap_vel(norm_vel(row["group"])) if row["group"] >= 0 else "grey"), 
 								markersize=5,
 								label=label_mapper(row["label"])) 
-								for i,row in self.df_groups.drop_duplicates().iterrows()]
+								for i,row in self.df_groups[["group","label"]].drop_duplicates().iterrows()]
 			else:
 				source_mrkr = [mlines.Line2D([], [], marker=source_kwargs["marker"], 
 								color="w", 
@@ -3124,11 +3260,62 @@ class Inference:
 
 		return summary_df
 
+	def _responsibility_statistics(self,n_chains,stat_focus="mean",hdi_prob=0.95):
+		"""Statistics of the membership probabilities, in the layout of the source statistics.
+
+		The responsibilities of the last :meth:`_classify` are summarised with
+		:meth:`_summary`, as the source coordinates, so that each column
+		``prob_<component>`` has the rows ``mean`` (the membership probability),
+		``sd``, the HDIs, ``mcse``, ``ess``, ``r_hat`` and ``mode``.
+
+		Parameters
+		----------
+		n_chains : int
+		    Number of chains in the merged draws (1 if they were thinned).
+		stat_focus : {"mean", "median"}, default "mean"
+		    Central statistic.
+		hdi_prob : float, default 0.95
+		    Probability of the highest density interval.
+
+		Returns
+		-------
+		pandas.DataFrame
+		    Indexed by (source identifier, statistic).
+		"""
+		resp = self._responsibilities
+		n,ns,ng = resp.shape
+		if ns % n_chains != 0:
+			n_chains = 1
+		names = [str(name) for name in self._names_responsibilities]
+		arr = resp.reshape((n,n_chains,ns//n_chains,ng)).transpose(1,2,0,3)
+		ds = xarray.Dataset({"prob":(("chain","draw","source_id","component"),arr)},
+				coords={"chain":np.arange(n_chains),"draw":np.arange(ns//n_chains),
+						"source_id":np.asarray(self.ID),"component":names})
+		tmps = []
+		for name in names:
+			with warnings.catch_warnings():
+				# Responsibilities identical in all draws (0 or 1) have no ESS or R-hat
+				warnings.simplefilter("ignore",category=RuntimeWarning)
+				df_tmp = self._summary(ds,var_names=["prob"],
+							coords={"component":name},
+							stat_focus=stat_focus,
+							hdi_prob=hdi_prob,
+							extend=True)
+			df_tmp.set_index(ds.coords["source_id"].values,inplace=True)
+			df_tmp.columns = pn.MultiIndex.from_product([["prob_"+name],df_tmp.columns])
+			df_tmp = df_tmp.stack(future_stack=True).dropna()
+			tmps.append(df_tmp)
+		df = pn.concat(tmps,axis=1,ignore_index=False)
+		df.index.set_names([self.id_name,"statistic"],inplace=True)
+		return df
+
 	def save_statistics(self,hdi_prob=0.95,
 		chains=None,
 		n_samples=None,
 		stat_focus="mean",
-		save_probabilities=False):
+		save_probabilities=False,
+		use_prior=True,
+		min_prob=None):
 		"""Computes the posterior statistics and saves them to CSV files.
 
 		Writes ``Sources_statistics.csv`` (sources), ``Cluster_statistics.csv``
@@ -3145,12 +3332,29 @@ class Inference:
 		    Chains to use. Default: all. In mixture models, use a single chain (e.g.
 		    ``[0]``) to avoid label exchange between chains.
 		n_samples : int, optional
-		    Number of posterior samples used to classify the sources. Default: all.
+		    Number of posterior draws used to classify the sources, evenly spread over
+		    all the chains. Default: all.
 		stat_focus : {"mean", "median"}, default "mean"
 		    Central statistic of the summaries.
 		save_probabilities : bool, default False
-		    In mixture models, also save the probability of each source to belong to
-		    each component, to ``Sources_probabilities.csv``.
+		    In mixture models, also save the responsibilities of every draw to
+		    ``Sources_probabilities.csv``.
+		use_prior : bool, default True
+		    In mixture models, include the component weights in the membership
+		    probabilities (see :meth:`_classify`).
+		min_prob : float, optional
+		    In mixture models, sources whose highest membership probability is below
+		    this value are labelled "uncertain". Default: no threshold.
+
+		Notes
+		-----
+		In mixture models ``Sources_statistics.csv`` has, besides ``group`` and
+		``label`` (the component of highest membership probability), one column
+		``prob_<component>`` per component with the statistics of the responsibility
+		over the draws, in the same rows as the coordinates (the ``mean`` row is the
+		membership probability), and ``label_frac``, the fraction of draws in which
+		the labelled component has the highest responsibility. ``group``, ``label``
+		and ``label_frac`` are one value per source, repeated in every row.
 		"""
 		print("Computing statistics ...")
 		
@@ -3185,7 +3389,7 @@ class Inference:
 			df_tmp.set_index(data.coords["source_id"].values,inplace=True)
 			df_tmp.columns = pn.MultiIndex.from_product(
 				[[coord.values.tolist()], df_tmp.columns])
-			df_tmp = df_tmp.stack(sort=False,future_stack=False)
+			df_tmp = df_tmp.stack(future_stack=True).dropna()
 			tmps.append(df_tmp)
 
 
@@ -3196,7 +3400,7 @@ class Inference:
 		df_tmp.set_index(data.coords["source_id"].values,inplace=True)
 		df_tmp.columns = pn.MultiIndex.from_product(
 			[["distance"], df_tmp.columns])
-		df_tmp = df_tmp.stack(sort=False,future_stack=False)
+		df_tmp = df_tmp.stack(future_stack=True).dropna()
 		tmps.append(df_tmp)
 
 		df_source = pn.concat(tmps,axis=1,ignore_index=False)
@@ -3214,11 +3418,27 @@ class Inference:
 
 			#---------- Classify sources ------------------------------------
 			self._classify(pos_srcs,pos_amps,pos_locs,pos_covs,names_groups,
-				save_probabilities=save_probabilities)
+				save_probabilities=save_probabilities,
+				use_prior=use_prior,
+				min_prob=min_prob)
 			#----------------------------------------------------------------
 
 			#---------- Add group -----------------------------------
-			df_source = df_source.join(self.df_groups)
+			# Previously the whole df_groups, repeated in every statistic row:
+			# df_source = df_source.join(self.df_groups)
+			if "GMM" in self.prior:
+				#--- Membership probabilities with the full statistics -----
+				if n_samples is None:
+					n_chains = len(chains) if chains is not None else self.ds_posterior.sizes["chain"]
+				else:
+					n_chains = 1
+				df_prob = self._responsibility_statistics(n_chains,
+							stat_focus=stat_focus,hdi_prob=hdi_prob)
+				df_source = df_source.join(df_prob)
+				#----------------------------------------------------------
+				df_source = df_source.join(self.df_groups[["group","label","label_frac"]])
+			else:
+				df_source = df_source.join(self.df_groups)
 			#----------------------------------------------
 
 		#---------- Save source data frame ----------------------
@@ -3461,6 +3681,60 @@ class Inference:
 		
 		return
 
-		
-
-
+#=========== Previous _classify (replaced on 22 Dec 2026 by a vectorised version) ===========
+# 	def _classify(self,srcs,amps,locs,covs,names_groups,
+# 		save_probabilities=False,
+# 		use_prior=False):
+# 		'''
+# 		Obtain the class of each source at each chain step
+# 		'''
+# 		print("Classifying sources ...")
+#
+# 		if "GMM" in self.prior:
+# 			#------- Swap axes -----------------
+# 			pos_amps = np.swapaxes(amps,0,1)
+# 			pos_locs = np.swapaxes(locs,0,1)
+# 			pos_covs = np.swapaxes(covs,0,1)
+# 			#-----------------------------------
+#
+# 			pos_amps = pos_amps if use_prior else np.ones_like(pos_amps)
+#
+# 			#------ Loop over sources ----------------------------------
+# 			log_lk = np.zeros((srcs.shape[0],pos_amps.shape[0],pos_amps.shape[1]))
+# 			if self.D == 1:
+# 				for i,src in enumerate(srcs):
+# 					for j,(dt,amps,locs,covs) in enumerate(zip(src,pos_amps,pos_locs,pos_covs)):
+# 						for k,(amp,loc,scl) in enumerate(zip(amps,locs,np.sqrt(covs))):
+# 							log_lk[i,j,k] = st.norm.logpdf(dt,loc=loc,scale=scl) + np.log(amp)
+# 			else:
+# 				for i,src in enumerate(srcs):
+# 					for j,(dt,amps,locs,covs) in enumerate(zip(src,pos_amps,pos_locs,pos_covs)):
+# 						for k,(amp,loc,cov) in enumerate(zip(amps,locs,covs)):
+# 							log_lk[i,j,k] = st.multivariate_normal(mean=loc,cov=cov,
+# 												allow_singular=True).logpdf(dt) + np.log(amp)
+#
+# 			#------------- Compute membership probabilities and save them ---------------------------------------
+# 			if save_probabilities:
+# 				df_probs = pn.DataFrame(
+# 					data=log_lk.reshape((-1,pos_amps.shape[1])),
+# 					index=pn.MultiIndex.from_product([self.ID,np.arange(pos_amps.shape[0],dtype=int)],
+# 							names=["source_id","sample"]),
+# 					columns=names_groups)
+# 				df_probs["logsumexp"] = logsumexp(df_probs.to_numpy(),axis=1)
+# 				for name in names_groups:
+# 					df_probs["prob_"+name] = df_probs.apply(lambda x: np.exp(x[name]-x["logsumexp"]),axis=1)
+#
+# 				df_probs["group"] = df_probs[["prob_"+name for name in names_groups]].apply(np.argmax,axis=1)
+# 				df_probs["label"] = df_probs["group"].map({i:val for i,val in enumerate(names_groups)})
+# 				df_probs.to_csv(self.dir_out +"/Sources_probabilities.csv")
+# 			#-----------------------------------------------------------------------------------------------------
+#
+# 			idx = st.mode(log_lk.argmax(axis=2),axis=1,keepdims=True)[0].flatten()
+#
+# 		else:
+# 			idx = np.zeros(len(self.ID),dtype=np.int32)
+#
+# 		grps = [names_groups[i] for i in idx]
+#
+# 		self.df_groups = pn.DataFrame(data={"group":idx,"label":grps},index=self.ID)
+# 		self.df_groups.index.set_names(self.id_name,inplace=True)
