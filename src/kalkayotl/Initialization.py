@@ -19,6 +19,7 @@ This file is part of Kalkayotl.
 import os
 import sys
 import contextlib
+import json
 import numpy as np
 
 """
@@ -172,7 +173,8 @@ def interval(n_iterations, rows=TRACKER_ROWS):
 	return max(1, int(np.ceil(n_iterations / rows)))
 
 #=========================== Saving and loading ==================================
-def state(vi, method, configuration, tracker=None, fit_starts=None, iterations=None):
+# def state(vi, method, configuration, tracker=None, fit_starts=None, iterations=None): # until 24 Dec 2026
+def state(vi, method, configuration, tracker=None, fit_starts=None, iterations=None, warm_start=None):
 	"""Collects what an initialisation file holds.
 
 	Parameters
@@ -190,6 +192,9 @@ def state(vi, method, configuration, tracker=None, fit_starts=None, iterations=N
 	iterations : int, optional
 	    Total number of iterations of all the fits. Default: the length of the
 	    loss history.
+	warm_start : dict, optional
+	    Record of the warm start of the first fit (see ``Inference.run``), kept so
+	    that it survives later refinements (24 Dec 2026).
 
 	Returns
 	-------
@@ -208,6 +213,8 @@ def state(vi, method, configuration, tracker=None, fit_starts=None, iterations=N
 		data["param_" + p.name] = np.asarray(p.get_value())
 	if tracker is not None:
 		data["tracker_iteration"], data["tracker_mean"], data["tracker_std"] = tracker
+	if warm_start is not None:
+		data["warm_start"] = np.array(json.dumps(warm_start, default=float))
 	return data
 
 def save(path, data):
@@ -247,6 +254,7 @@ def load(path):
 	data["method"] = str(data["method"])
 	data["configuration"] = str(data["configuration"])
 	data["iterations"] = int(data["iterations"]) if "iterations" in data else len(data["hist"])
+	data["warm_start"] = json.loads(str(data["warm_start"])) if "warm_start" in data else None
 	for key in ["param_names", "hist"]:
 		if key not in data:
 			raise KeyError("missing '{0}'".format(key))

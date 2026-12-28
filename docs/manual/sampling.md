@@ -33,6 +33,18 @@ If the initialisation diverged, delete `Initialization.npz` from the output dire
 
 With `init_tracker=True` (default) the mean and standard deviation of the parameters are recorded during the fit and plotted in `Initialization.png`. Set it to `False` to skip them.
 
+### Warm start (experimental)
+
+A new initialisation can start from a cheaper fit instead of PyMC's default point, with `init_start` (only with `init_method="fullrank_advi"` or `"advi"`, and only when `Initialization.npz` is made):
+
+`init_start="pathfinder"`
+: A multi-path Pathfinder fit (Zhang et al. 2022; needs `pymc-extras`). The draws of the path with the highest ELBO are used.
+
+`init_start="advi"`
+: A short mean-field ADVI fit (`init_start_kwargs={"iterations": 20000}` by default).
+
+`init_start_kwargs["covariance"]` sets what is taken from the warm start: `"none"` (only the mean), `"diag"` (default; the mean and standard deviations) or `"full"` (the mean and the covariance of the draws, shrunk towards its diagonal by `shrinkage`, default 0.5; only for full-rank ADVI). The warm start is recorded under `run.initialization.warm_start` in `Run_configuration.json`, and kept in `Initialization.npz`, so that the record survives later refinements (it is then marked `from_file`). A fit that starts close to the solution can jump away from it with the default learning rate of the optimiser (0.001); `init_learning_rate` (e.g. `1e-4`) sets a smaller one for the initialisation and for the refits of a variational `nuts_sampler`. Whether it saves iterations is being benchmarked. Used as a sampler (`nuts_sampler="pathfinder"`), Pathfinder alone was not reliable for these models in the tests.
+
 ## NUTS sampling
 
 `tuning_iters`

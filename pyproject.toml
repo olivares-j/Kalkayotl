@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=64", "wheel"]
+requires = ["setuptools>=77", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -7,7 +7,7 @@ name = "Kalkayotl"
 version = "2.3.0"
 description = "This python code infers 1D, 3D, and 6D models of stellar systems based on Gaia data"
 readme = "README.md"
-license = {text = "GNU GPL 3"}
+license = "GPL-3.0-or-later"   # SPDX expression (setuptools >= 77); was {text = "GNU GPL 3"}
 authors = [
     {name = "Javier Olivares", email = "jolivares@dia.uned.es"}
 ]

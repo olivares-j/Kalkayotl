@@ -38,7 +38,7 @@ from typing import cast
 import string
 from scipy.special import gamma,logsumexp
 from copy import deepcopy
-from contextlib import redirect_stdout
+from contextlib import redirect_stdout,contextmanager
 
 #---------------- Matplotlib -------------------------------------
 import matplotlib
@@ -70,6 +70,31 @@ from kalkayotl.Transformations import np_astrometry_and_rv_to_galactic_xyzuvw #6
 #------------------------------------------------------------------------
 
 az.rcParams["plot.max_subplots"] = 200
+
+@contextmanager
+def _tensor_names_as_given():
+	"""Lets ``pytensor.tensor.tensor`` take names such as "6D::loc" (23 Dec 2026).
+
+	``tensor()`` rejects names that NumPy can read as a dtype, but its check only catches
+	``TypeError``; for names that start like a dtype code ("6D::...") NumPy raises
+	``ValueError``, which escapes. pymc-extras' Pathfinder builds tensors named after the
+	model variables, so every Kalkayotl model failed. Within this context the check is
+	skipped; the original function is restored afterwards.
+	"""
+	import pytensor
+	import pytensor.tensor as ptt
+	from pytensor.tensor import type as ptype
+	original = ptype.tensor
+	def tensor(name=None,*,dtype=None,shape=None,**kwargs):
+		dtype = pytensor.config.floatX if dtype is None else dtype
+		return ptype.TensorType(dtype=dtype,shape=shape,**kwargs)(name=name)
+	ptype.tensor = tensor
+	ptt.tensor = tensor
+	try:
+		yield
+	finally:
+		ptype.tensor = original
+		ptt.tensor = original
 
 class Inference:
 	"""Bayesian inference of the phase-space structure of a stellar system.
@@ -1351,7 +1376,10 @@ class Inference:
 		nuts_sampler="numpyro",
 		nuts_sampler_kwargs=None,
 		random_seed=None,
-		on_mismatch="error"):
+		on_mismatch="error",
+		init_start=None,
+		init_start_kwargs=None,
+		init_learning_rate=None):
 		"""Initialises and samples the posterior.
 
 		The starting points of the chains are drawn from a variational approximation
@@ -1404,11 +1432,43 @@ class Inference:
 		    :func:`pymc.sample` (e.g. "blackjax", "nutpie"). With "advi",
 		    "fullrank_advi" or "svgd" the samples are drawn from the variational
 		    approximation instead, refitted for ``tuning_iters`` iterations for each
-		    chain.
+		    chain. With "pathfinder" they are drawn from the Pathfinder approximation
+		    (Zhang et al. 2022; needs ``pymc-extras``): one independent multi-path fit
+		    per chain, with ``sample_iters`` draws each after Pareto-smoothed importance
+		    sampling. No ADVI initialisation is made (``init_*`` and ``tuning_iters``
+		    are not used); the Pareto k of each fit is recorded under
+		    ``run.pathfinder`` in ``Run_configuration.json``.
 		nuts_sampler_kwargs : dict, optional
-		    Extra options for the NumPyro sampler.
+		    Extra options for the NumPyro sampler, or, with "pathfinder", for
+		    :func:`pymc_extras.inference.fit_pathfinder` (e.g. ``num_paths``,
+		    ``jitter``, ``num_draws_per_path``).
 		random_seed : int, optional
 		    Seed of the random number generator.
+		init_start : {None, "pathfinder", "advi"}, default None
+		    Warm start of a new initialisation (24 Dec 2026). None starts the
+		    variational fit from PyMC's default point. "pathfinder" first runs a
+		    multi-path Pathfinder fit (needs ``pymc-extras``) and "advi" a short
+		    mean-field ADVI fit; the approximation of ``init_method`` then starts
+		    from their mean (and, depending on ``init_start_kwargs["covariance"]``,
+		    from their spread). Only used when a new ``Initialization.npz`` is made,
+		    with ``init_method`` "fullrank_advi" or "advi". Recorded under
+		    ``run.initialization.warm_start`` in ``Run_configuration.json``.
+		init_start_kwargs : dict, optional
+		    Options of the warm start. ``covariance``: "none" (only the mean; the
+		    starting covariance is PyMC's default), "diag" (default; the variances
+		    of the warm-start draws) or "full" (their covariance, shrunk towards its
+		    diagonal by ``shrinkage``, default 0.5; only for "fullrank_advi").
+		    With "pathfinder": ``num_paths`` (4), ``num_draws_per_path`` (1000),
+		    ``jitter`` (2.0) and ``lbfgs_config`` (a
+		    ``pymc_extras.inference.pathfinder.lbfgs.LBFGSConfig``); the draws of
+		    the path with the highest ELBO are used. With "advi": ``iterations``
+		    (default 20000).
+		init_learning_rate : float, optional
+		    Learning rate of the variational fits (24 Dec 2026): the initialisation
+		    and, with a variational ``nuts_sampler``, its refits per chain. None keeps
+		    PyMC's default optimiser (``adagrad_window`` with learning rate 0.001).
+		    A smaller value (e.g. 1e-4) can keep a warm-started fit from jumping
+		    out of the region where it started.
 		on_mismatch : {"error", "warn", "ignore"}, default "error"
 		    What to do when the existing ``Chains.nc``, ``Prior.nc`` or
 		    ``Initialization.npz`` were made with a different configuration: stop
@@ -1470,8 +1530,27 @@ class Inference:
 				step_size = 1.e-3
 		#---------------------------
 
+		#============================== Pathfinder (23 Dec 2026) ==================================
+		# Draws from the Pathfinder approximation (Zhang et al. 2022, pymc-extras): one independent
+		# multi-path fit per chain. It needs no ADVI initialisation, so Initialization.npz is not made.
+		if not os.path.exists(self.file_chains) and nuts_sampler.lower() == "pathfinder":
+			trace,record = self._sample_pathfinder(chains,sample_iters,
+							random_seed=random_seed,
+							progressbar=progressbar,
+							pathfinder_kwargs=nuts_sampler_kwargs)
+			self.configuration["run"]["pathfinder"] = record
+			self._write_configuration()
+			config_text = Configuration.dumps(self.configuration)
+			print("Saving posterior samples ...")
+			trace.attrs[Configuration.ATTRIBUTE] = config_text
+			with Initialization.atomic_path(self.file_chains) as tmp:
+				trace.to_netcdf(tmp)
+			del trace
+		#==========================================================================================
+
 		#============================== Optimization =============================================
-		if not os.path.exists(self.file_chains):
+		# if not os.path.exists(self.file_chains): # Previous version (until 23 Dec 2026)
+		elif not os.path.exists(self.file_chains):
 			#============= Create or read the initialisation ===============================
 			# Initialization.npz holds the method, the parameters of the variational
 			# approximation, the loss history and a thinned (float32) history of its mean
@@ -1506,6 +1585,9 @@ class Inference:
 				if init_data["method"] != init_method.lower():
 					print("NOTE: the existing initialisation was made with {0}; it is kept, and init_method={1} is not used.".format(
 						init_data["method"],init_method))
+				if init_data.get("warm_start") is not None:
+					# Warm start of the fit that made this file (kept across refinements)
+					init_record["warm_start"] = dict(init_data["warm_start"],from_file=True)
 				try:
 					vi = Initialization.restore(init_data,self.Model)
 				except ValueError as e:
@@ -1514,6 +1596,10 @@ class Inference:
 
 			if init_data is None:
 				vi = Initialization.make(init_method,self.Model)
+				if init_start is not None:
+					# 24 Dec 2026: warm start of the new approximation
+					init_record["warm_start"] = self._warm_start(vi,init_method,init_start,
+						init_start_kwargs,random_seed=random_seed,progressbar=progressbar)
 				print("Finding initial positions with the {0} method".format(init_method))
 				fit_iters = init_iters
 			elif init_refine:
@@ -1531,6 +1617,9 @@ class Inference:
 			tracker_new = None
 			fit_starts = [] if init_data is None else list(init_data.get("fit_starts",[0]))
 			iterations = 0 if init_data is None else init_data["iterations"]
+			# Optimiser of the variational fits (24 Dec 2026); {} keeps PyMC's default
+			fit_optimizer = {} if init_learning_rate is None else \
+				{"obj_optimizer":pm.adagrad_window(learning_rate=float(init_learning_rate))}
 			if fit_iters > 0:
 				callbacks = [
 					pm_callbacks.CheckParametersConvergence(
@@ -1544,15 +1633,23 @@ class Inference:
 					tracker = Initialization.ThinTracker(
 						every=Initialization.interval(fit_iters),offset=iterations)
 					callbacks.append(tracker)
-				vi.fit(n=fit_iters,callbacks=callbacks,progressbar=True)
+				# vi.fit(n=fit_iters,callbacks=callbacks,progressbar=True) # until 24 Dec 2026
+				vi.fit(n=fit_iters,callbacks=callbacks,progressbar=True,**fit_optimizer)
 				iterations += counter.n
 				if init_tracker:
 					tracker_new = tracker.arrays()
 
 				# Save the initialisation so that later runs can reuse or refine it.
+				# Initialization.save(self.file_start,Initialization.state(vi,
+				# 	init_data["method"] if init_data is not None else init_method,
+				# 	config_text,Initialization.join_trackers(tracker_old,tracker_new),fit_starts,iterations))
+				warm = init_record.get("warm_start")
+				if warm is not None:
+					warm = {k:v for k,v in warm.items() if k != "from_file"}
 				Initialization.save(self.file_start,Initialization.state(vi,
 					init_data["method"] if init_data is not None else init_method,
-					config_text,Initialization.join_trackers(tracker_old,tracker_new),fit_starts,iterations))
+					config_text,Initialization.join_trackers(tracker_old,tracker_new),fit_starts,iterations,
+					warm_start=warm))
 			approx = vi.approx
 			approx.hist = vi.hist
 			tracker_all = Initialization.join_trackers(tracker_old,tracker_new)
@@ -1610,7 +1707,8 @@ class Inference:
 					print("sampling chain: {0}".format(chain))
 					vi.fit(
 						n=tuning_iters,
-						progressbar=True)
+						progressbar=True,
+						**fit_optimizer)
 					vi.approx.hist = vi.hist
 					approx = vi.approx
 					tr = approx.sample(
@@ -1724,6 +1822,231 @@ class Inference:
 			#---------------------------------------------
 
 		print("Sampling done!")
+
+	def _warm_start(self,vi,init_method,init_start,init_start_kwargs=None,random_seed=None,progressbar=True):
+		"""Sets the starting mean (and spread) of a new variational approximation.
+
+		The warm start is a multi-path Pathfinder fit (``init_start="pathfinder"``,
+		Zhang et al. 2022, pymc-extras) or a short mean-field ADVI fit
+		(``init_start="advi"``). Its draws, in the unconstrained space in which the
+		approximation is defined, give the starting mean of ``vi`` and, depending on
+		``covariance``, its starting standard deviations ("diag") or Cholesky factor
+		("full", only for full-rank ADVI). The variables are matched by name.
+
+		Parameters
+		----------
+		vi : pymc.variational.Inference
+		    New approximation made by :func:`kalkayotl.Initialization.make`.
+		init_method : {"fullrank_advi", "advi"}
+		    Its method.
+		init_start : {"pathfinder", "advi"}
+		    Warm-start method.
+		init_start_kwargs : dict, optional
+		    See :meth:`run`.
+		random_seed : int, optional
+		    Seed.
+		progressbar : bool, default True
+		    Show the progress bar.
+
+		Returns
+		-------
+		dict
+		    Record of the warm start, for ``Run_configuration.json``.
+		"""
+		import time
+		from pymc.blocking import DictToArrayBijection
+
+		assert init_start in ["pathfinder","advi"], "Error: init_start must be None, 'pathfinder' or 'advi'"
+		method = init_method.lower()
+		assert method in ["fullrank_advi","advi"], \
+			"Error: init_start works with init_method 'fullrank_advi' or 'advi' (got {0})".format(init_method)
+
+		kwargs = dict(init_start_kwargs or {})
+		covariance = kwargs.pop("covariance","diag")
+		shrinkage  = float(kwargs.pop("shrinkage",0.5))
+		assert covariance in ["none","diag","full"], "Error: covariance must be 'none', 'diag' or 'full'"
+		if covariance == "full" and method != "fullrank_advi":
+			print("NOTE: covariance='full' needs init_method='fullrank_advi'; 'diag' is used.")
+			covariance = "diag"
+
+		record = {"method":init_start,"covariance":covariance}
+		t0 = time.time()
+		print("Warm start of the initialisation with {0} ...".format(init_start))
+
+		#------------ Draws of the warm start (unconstrained, flat) -------------
+		if init_start == "pathfinder":
+			try:
+				from pymc_extras.inference.pathfinder.multipath import multipath_pathfinder
+				from pymc_extras.inference.pathfinder.lbfgs import LBFGSConfig
+			except ImportError as e:
+				raise ImportError("init_start='pathfinder' needs the pymc-extras package.") from e
+			model = pm.model.fgraph.clone_model(self.Model)
+			for name,value in self.starting_points.items():
+				if name in model.named_vars:
+					model.set_initval(model.named_vars[name],np.asarray(value))
+			point_map = DictToArrayBijection.map(model.initial_point()).point_map_info
+			N = int(sum(np.prod(shape,dtype=int) for _,shape,*_ in point_map))
+			lbfgs_config = kwargs.pop("lbfgs_config",None) or LBFGSConfig()
+			lbfgs_config = lbfgs_config.set_default_maxcor(N)
+			options = {"num_paths":4,"num_draws_per_path":1000,"num_elbo_draws":10,"jitter":2.0}
+			options.update(kwargs)
+			with _tensor_names_as_given():
+				result = multipath_pathfinder(model,
+						num_draws=options["num_paths"]*options["num_draws_per_path"],
+						lbfgs_config=lbfgs_config,
+						importance_sampling=None,
+						progressbar=progressbar,
+						random_seed=random_seed,
+						**options)
+			samples = np.asarray(result.samples)          # (paths, draws, N)
+			samples = samples.reshape((-1,options["num_draws_per_path"],N))
+			elbo = np.asarray(result.elbo_argmax,dtype=float).ravel()
+			if elbo.shape[0] != samples.shape[0]:
+				elbo = np.full(samples.shape[0],np.nan)
+			# Highest-ELBO path with finite draws (failed paths may hold non-finite values)
+			finite = np.array([np.all(np.isfinite(sp)) for sp in samples])
+			if not np.any(finite):
+				raise RuntimeError("Warm start: every Pathfinder path returned non-finite draws.")
+			score = np.where(finite & np.isfinite(elbo),elbo,-np.inf)
+			best = int(np.argmax(score)) if np.any(np.isfinite(score)) else int(np.argmax(finite))
+			draws = samples[best]
+			record.update({"options":{k:v for k,v in options.items()},
+					"elbo_paths":[None if not np.isfinite(e) else float(e) for e in elbo],"path_used":best,
+					"lbfgs_niter":np.asarray(result.lbfgs_niter).ravel().tolist()})
+			print("Pathfinder: ELBO of the paths {0}; path {1} used.".format(np.round(elbo,1).tolist(),best))
+		else:
+			iterations = int(kwargs.pop("iterations",20000))
+			mf = pm.ADVI(model=self.Model)
+			mf.fit(n=iterations,progressbar=progressbar)
+			mf_mean = mf.approx.mean.eval()
+			mf_std  = mf.approx.std.eval()
+			point_map = [(name,shape,None,None) for name,(_,_,shape,_) in
+						 [(n,v) for n,v in mf.approx.groups[0].ordering.items()]]
+			draws = None
+			record.update({"iterations":iterations})
+		#--------------------------------------------------------------------------
+
+		#------------ Flat layout of the source -----------------------------------
+		src = {}
+		start = 0
+		for name,shape,*_ in point_map:
+			size = int(np.prod(shape,dtype=int))
+			src[name] = slice(start,start+size)
+			start += size
+		#--------------------------------------------------------------------------
+
+		#------------ Mean and spread in the order of the approximation -----------
+		group = vi.approx.groups[0]
+		order = [(name,sl) for name,(_,sl,_,_) in group.ordering.items()]
+		missing = [name for name,_ in order if name not in src]
+		if len(missing) > 0:
+			raise ValueError("Warm start: variables not found in the warm-start draws: {0}".format(missing))
+		idx = np.concatenate([np.arange(src[name].start,src[name].stop) for name,_ in order])
+		if draws is not None:
+			draws = draws[:,idx]
+			mean  = draws.mean(axis=0)
+			std   = draws.std(axis=0)
+		else:
+			mean  = mf_mean[idx]
+			std   = mf_std[idx]
+		std = np.clip(std,1e-6,None)
+		dtype = group.params_dict["mu"].get_value().dtype
+		group.params_dict["mu"].set_value(mean.astype(dtype))
+
+		if method == "fullrank_advi":
+			n = mean.shape[0]
+			if covariance == "diag":
+				L = np.diag(std)
+			elif covariance == "full":
+				cov = np.cov(draws,rowvar=False)
+				cov = (1.0-shrinkage)*cov + shrinkage*np.diag(np.diag(cov))
+				cov[np.diag_indices(n)] = np.clip(np.diag(cov),1e-12,None)
+				L = np.linalg.cholesky(cov + 1e-10*np.mean(np.diag(cov))*np.eye(n))
+			if covariance != "none":
+				group.params_dict["L_tril"].set_value(L[np.tril_indices(n)].astype(dtype))
+		elif covariance != "none":
+			# Mean-field: sigma = softplus(rho)
+			group.params_dict["rho"].set_value(np.log(np.expm1(std)).astype(dtype))
+		#--------------------------------------------------------------------------
+
+		record["time_s"] = float(time.time()-t0)
+		print("Warm start done in {0:.0f} s.".format(record["time_s"]))
+		return record
+
+	def _sample_pathfinder(self,chains,draws,random_seed=None,progressbar=True,pathfinder_kwargs=None):
+		"""Draws the posterior samples from Pathfinder approximations, one per chain.
+
+		Each chain is an independent call of :func:`pymc_extras.inference.fit_pathfinder`
+		(multi-path Pathfinder with Pareto-smoothed importance sampling, Zhang et al.
+		2022), started from the observed values of the sources and with its own seed,
+		so R-hat and the ESS compare independent fits.
+
+		Parameters
+		----------
+		chains : int
+		    Number of independent fits.
+		draws : int
+		    Draws per fit.
+		random_seed : int, optional
+		    Base seed.
+		progressbar : bool, default True
+		    Show the progress bars.
+		pathfinder_kwargs : dict, optional
+		    Options of ``fit_pathfinder``. Defaults here: ``num_paths=4``,
+		    ``num_draws_per_path=1000``, ``jitter=2.0``, ``importance_sampling="psis"``.
+
+		Returns
+		-------
+		trace : xarray.DataTree
+		    With the group ``posterior``.
+		record : dict
+		    Options, seeds, times, Pareto k and paths of each fit, for ``Run_configuration.json``.
+
+		Notes
+		-----
+		A Pareto k above 0.7 means that the importance sampling could not correct the
+		approximation: the draws are then only approximate and NUTS should be used to
+		confirm the result. In mixture models the component labels may differ between
+		fits, as between NUTS chains.
+		"""
+		try:
+			from pymc_extras.inference import fit_pathfinder
+		except ImportError as e:
+			raise ImportError("nuts_sampler='pathfinder' needs the pymc-extras package "+
+				"(e.g. pip install 'pymc-extras==0.17.0' for PyMC 6.4).") from e
+
+		kwargs = {"num_paths":4,"num_draws_per_path":1000,"jitter":2.0,"importance_sampling":"psis"}
+		kwargs.update(pathfinder_kwargs or {})
+		seeds = pm.util._get_seeds_per_chain(random_seed,chains)
+		initvals = {k:np.asarray(v) for k,v in self.starting_points.items()
+					if k in self.Model.named_vars}
+
+		record = {"options":dict(kwargs),"seeds":[int(sd) for sd in seeds],"fits":[]}
+		parts = []
+		for c in range(chains):
+			print("Pathfinder fit {0} of {1} ...".format(c+1,chains))
+			with _tensor_names_as_given():
+				dt = fit_pathfinder(model=self.Model,
+						num_draws=draws,
+						random_seed=int(seeds[c]),
+						progressbar=progressbar,
+						initvals=initvals,
+						**kwargs)
+			ds = dt["posterior"].to_dataset().assign_coords(chain=[c])
+			parts.append(ds)
+			info = dt["pathfinder"].to_dataset()
+			fit = {}
+			for key in ["pareto_k","num_successful_paths","total_time","compile_time","compute_time"]:
+				if key in info.data_vars:
+					fit[key] = info[key].values.item()
+			record["fits"].append(fit)
+			print("Pathfinder fit {0}: Pareto k = {1:.2f}, {2} successful paths, {3:.0f} s".format(
+				c+1,fit.get("pareto_k",np.nan),fit.get("num_successful_paths","?"),fit.get("total_time",np.nan)))
+			if fit.get("pareto_k",0.0) > 0.7:
+				print("WARNING: Pareto k > 0.7: the importance sampling could not correct the "+
+					"approximation of fit {0}; confirm the result with NUTS.".format(c+1))
+		trace = xarray.DataTree.from_dict({"posterior":xarray.concat(parts,dim="chain")})
+		return trace,record
 
 	def _sample_prior_predictive(self,draws,random_seed=None,n_chunks=10,max_tries=5):
 		"""Draws the prior predictive samples, redrawing those that fail.
@@ -2484,7 +2807,9 @@ class Inference:
 		With NUTS, chains may exchange the component labels (label switching);
 		use a single chain if they do. With the variational samplers
 		("advi", "fullrank_advi", "svgd") every chain continues the same
-		approximation, so the labels do not switch between chains.
+		approximation, so the labels do not switch between chains. With
+		"pathfinder" each chain is an independent fit, so they may switch, as
+		with NUTS.
 
 		Sets ``self.df_groups`` with columns ``group``, ``label``, ``prob_<name>``
 		(one per component) and ``label_frac`` (mixture models only), and keeps the

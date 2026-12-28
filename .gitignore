@@ -6,3 +6,4 @@
 *.nc
 src/Kalkayotl.egg-info
 docs/_build/
+Example/*/
