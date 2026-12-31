@@ -2354,7 +2354,7 @@ class Inference:
 
 	def _plot_trace_page(self,pdf,var_names,title,coords=None,figsize=None,
 		divergences=True,combined=False,compact=False,labeller=None,units=None,
-		fontsize_title=16):
+		fontsize_title=16,legend=False):
 		"""Draw one page of trace plots with ArviZ >= 1.3 and add it to pdf."""
 		pc_kwargs = {} if figsize is None else {"figure_kwargs":{"figsize":figsize}}
 		visuals = None if divergences else {"divergence":False}
@@ -2384,6 +2384,13 @@ class Inference:
 			trace[-1].set_xlabel("Iteration")
 
 		fig = pc.viz["figure"].item()
+		if legend and not combined:
+			# Colours taken from the plot itself, one per chain, so that they always agree
+			colors  = pc.get_aes_as_dataset("color")
+			colors  = colors["mapping"] if "mapping" in colors else colors[var_names[0]]
+			handles = [mlines.Line2D([],[],color=colors.sel(chain=c).item(),label=str(c))
+						for c in self.ds_posterior.coords["chain"].values]
+			fig.legend(handles=handles,title="Chain",loc="center left",bbox_to_anchor=(1.0,0.5))
 		fig.suptitle(title,fontsize=fontsize_title)
 		pdf.savefig(fig,bbox_inches='tight')
 		plt.close(fig)
@@ -2418,14 +2425,18 @@ class Inference:
 		    As in :func:`arviz.plot_trace_dist`.
 		fontsize_title : int, default 16
 		    Font size of the titles.
-		lines, legend, plot_kwargs, hist_kwargs, trace_kwargs
+		legend : bool, default False
+		    Add a legend with the number of each chain (ignored if ``combined``), as
+		    used by the parameter ``chains`` of :meth:`save_statistics`.
+		lines, plot_kwargs, hist_kwargs, trace_kwargs
 		    Kept for compatibility with scripts written for ArviZ 0.x. ArviZ 1 has no
 		    equivalent, so they are ignored with a warning.
 		"""
 		if IDs is None and len(self.cluster_variables) == 0:
 			return
 
-		ignored = {"lines":lines,"legend":legend,"plot_kwargs":plot_kwargs,
+		# ignored = {"lines":lines,"legend":legend,"plot_kwargs" # Previous version (until 31 Dec 2026)
+		ignored = {"lines":lines,"plot_kwargs":plot_kwargs,
 					"hist_kwargs":hist_kwargs,"trace_kwargs":trace_kwargs}
 		ignored = [k for k,v in ignored.items() if v not in [None,False]]
 		if len(ignored) > 0:
@@ -2454,7 +2465,8 @@ class Inference:
 					compact=compact,
 					labeller=az.labels.NoVarLabeller(),
 					units=None if self.D > 1 else ("$pc$" if self.sampling_space == "physical" else "mas"),
-					fontsize_title=fontsize_title)
+					fontsize_title=fontsize_title,
+					legend=legend)
 
 		for var_name in self.trace_variables:
 			self._plot_trace_page(pdf,
@@ -2465,7 +2477,8 @@ class Inference:
 				combined=combined,
 				compact=compact,
 				labeller=az.labels.NoVarLabeller(),
-				fontsize_title=fontsize_title)
+				fontsize_title=fontsize_title,
+				legend=legend)
 
 		pdf.close()
 
