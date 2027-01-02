@@ -708,15 +708,102 @@ class Model3D6D(Model):
 					dims="source_id")
 		#----------------------------------------------------------------------
 
+#=================== Velocity field of the 6D models (2 Jan 2027, version 2.4) ====================
+def _velocity_term(name,parameters,hyper):
+	"""Rotation (``omega``) or shear (``gamma``) vector of the velocity field, in the current model.
+
+	Parameters
+	----------
+	name : {"omega", "gamma"}
+	    Name of the term.
+	parameters : dict
+	    Population parameters. The term is zero if it is not among them, inferred
+	    if None, and fixed otherwise.
+	hyper : dict
+	    Hyper-parameters, as resolved by :meth:`kalkayotl.inference.Inference.setup`.
+
+	Returns
+	-------
+	TensorVariable
+	    Its X, Y and Z components, in km s-1 pc-1.
+	"""
+	if name not in parameters:
+		return pytensor.shared(np.zeros(3))
+
+	if parameters[name] is not None:
+		return pm.Deterministic(name,pytensor.shared(parameters[name]),dims="position")
+
+	if hyper[name]["parametrization"] == "central":
+		return pm.Normal(name,mu=hyper[name]["loc"],sigma=hyper[name]["scl"],dims="position")
+
+	#--- Non-central: the scale is inferred (hierarchical prior) -----
+	sigma  = pm.Exponential(name+"_sigma",scale=hyper[name]["scl"])
+	offset = pm.Normal("offset_"+name,mu=0.0,sigma=1.0,dims="position")
+	return pm.Deterministic(name,hyper[name]["loc"] + offset*sigma,dims="position")
+
+def _velocity_gradient(kappa,parameters,hyper,velocity_model):
+	"""Velocity gradient tensor T of the 6D models, v = v0 + T r, in the current model.
+
+	In the linear model the off-diagonal elements are the sum of the shear
+	(symmetric part, ``gamma``) and the rotation (antisymmetric part, ``omega``),
+	with the definitions of
+	:meth:`kalkayotl.inference.Inference.linear_velocity_field`, or the six free
+	elements of ``T_off`` (called ``omega`` until version 2.3). The tensor is
+	stored as the variable ``T``, in km s-1 pc-1. In the constant model they are zero.
+
+	Parameters
+	----------
+	kappa : TensorVariable
+	    Diagonal of T.
+	parameters, hyper : dict
+	    Population parameters and hyper-parameters.
+	velocity_model : {"linear", "constant"}
+
+	Returns
+	-------
+	TensorVariable
+	    T, of shape (3, 3).
+	"""
+	lnv = pytensor.shared(np.zeros((3,3)))
+
+	if velocity_model != "linear":
+		print("Working with the constant velocity model")
+		return tt.set_subtensor(lnv[np.diag_indices(3)],kappa)
+
+	print("Working with the linear velocity model")
+
+	if "T_off" in parameters:
+		#------- Free off-diagonal elements (the "omega" of versions <= 2.3) -----
+		if parameters["T_off"] is None:
+			T_off = pm.Normal("T_off",mu=0.0,sigma=hyper["T_off"],shape=(2,3))
+		else:
+			T_off = pm.Deterministic("T_off",pytensor.shared(parameters["T_off"]))
+		upper = T_off[0]    # T_xy, T_xz, T_yz
+		lower = T_off[1]    # T_yx, T_zx, T_zy
+	else:
+		#------- Rotation and shear ----------------------------------------------
+		omega = _velocity_term("omega",parameters,hyper)
+		gamma = _velocity_term("gamma",parameters,hyper)
+		upper = tt.stack([gamma[2]-omega[2],gamma[1]+omega[1],gamma[0]-omega[0]])    # T_xy, T_xz, T_yz
+		lower = tt.stack([gamma[2]+omega[2],gamma[1]-omega[1],gamma[0]+omega[0]])    # T_yx, T_zx, T_zy
+
+	lnv = tt.set_subtensor(lnv[np.triu_indices(3,1)],upper)
+	lnv = tt.set_subtensor(lnv[np.tril_indices(3,-1)],lower)
+	lnv = tt.set_subtensor(lnv[np.diag_indices(3)],kappa)
+	return pm.Deterministic("T",lnv,dims=("position","positions"))
+#==================================================================================================
+
 class Model6D_linear(Model):
 	"""PyMC model of the positions and velocities of the sources with a linear velocity field (6D).
 
 	The velocity of each source is v = v0 + T r + e, where r is its position
 	relative to the centre, v0 the mean velocity and e the velocity dispersion.
 	The diagonal of the velocity gradient tensor T holds the expansion or
-	contraction rates ``kappa`` (one per axis). In the linear model the six
-	off-diagonal elements are the parameter ``omega`` (an array of shape (2, 3):
-	upper and lower triangles); in the constant model they are zero. See
+	contraction rates ``kappa`` (one per axis). In the linear model the
+	off-diagonal elements are given by the rotation ``omega`` and the shear
+	``gamma`` (vectors; one that is not among the parameters is zero), or by the
+	six free elements ``T_off`` (an array of shape (2, 3): upper and lower
+	triangles; called ``omega`` until version 2.3). In the constant model they are zero. See
 	:meth:`kalkayotl.inference.Inference.linear_velocity_field` for the
 	decomposition of T into expansion, rotation and shear.
 
@@ -756,7 +843,8 @@ class Model6D_linear(Model):
 	identifiers : sequence
 	    Source identifiers (coordinate ``source_id``).
 	velocity_model : {"linear", "constant"}, default "linear"
-	    Linear field (``kappa`` and ``omega``) or constant expansion (``kappa``).
+	    Linear field (``kappa`` with ``omega`` and/or ``gamma``, or with ``T_off``)
+	    or constant expansion (``kappa``).
 	coordinates : list of str
 	    Names of the coordinates (X, Y, Z, U, V, W).
 	observables : list of str
@@ -764,13 +852,13 @@ class Model6D_linear(Model):
 
 	Notes
 	-----
-	Available priors: "Gaussian" and "StudentT". kappa and omega are in
-	km s-1 pc-1.
+	Available priors: "Gaussian" and "StudentT". kappa, omega, gamma, T_off and T
+	are in km s-1 pc-1.
 	"""
 	def __init__(self,n_sources,mu_data,tau_data,idx_data,
 		indep_measures=False,
 		prior="Gaussian",
-		parameters={"location":None,"scale":None,"kappa":None,"omega":None},
+		parameters={"location":None,"scale":None,"kappa":None,"omega":None,"gamma":None},
 		hyper=None,
 		transformation=None,
 		parametrization="central",
@@ -993,8 +1081,6 @@ class Model6D_linear(Model):
 		#==============================================================================
 
 		#=================== Velocity field ==============================
-		lnv = pytensor.shared(np.zeros((3,3)))
-
 		#-------------------------- Kappa ----------------------------------------
 		if parameters["kappa"] is None:
 			kappa_mu    = pm.Deterministic("kappa_mu",pytensor.shared(hyper["kappa"]["loc"]))
@@ -1011,22 +1097,8 @@ class Model6D_linear(Model):
 							dims="position")
 		#-------------------------------------------------------------------------
 		
-		if velocity_model == "linear":
-			print("Working with the linear velocity model")
-
-			#-------------------------- Omega ----------------------------------------
-			if parameters["omega"] is None:
-				omega = pm.Normal("omega",mu=0.0,sigma=hyper["omega"],shape=(2,3))
-			else:
-				omega = pm.Deterministic("omega",pytensor.shared(parameters["omega"]))
-			#-------------------------------------------------------------------------
-			
-			lnv = tt.set_subtensor(lnv[np.triu_indices(3,1)],omega[0])
-			lnv = tt.set_subtensor(lnv[np.tril_indices(3,-1)],omega[1])
-		else:
-			print("Working with the constant velocity model")
-
-		lnv = tt.set_subtensor(lnv[np.diag_indices(3)],kappa)
+		# 2 Jan 2027: rotation and shear; the previous code is at the end of this file
+		lnv = _velocity_gradient(kappa,parameters,hyper,velocity_model)
 		#=================================================================
 
 		#===================== True values =========================================================================	
@@ -1135,7 +1207,8 @@ class Model6D_age(Model):
 	identifiers : sequence
 	    Source identifiers (coordinate ``source_id``).
 	velocity_model : {"linear", "constant"}, default "linear"
-	    Linear field (``kappa`` and ``omega``) or constant expansion (``kappa``).
+	    Linear field (``kappa`` with ``omega`` and/or ``gamma``, or with ``T_off``)
+	    or constant expansion (``kappa``).
 	coordinates : list of str
 	    Names of the coordinates (X, Y, Z, U, V, W).
 	observables : list of str
@@ -1148,7 +1221,7 @@ class Model6D_age(Model):
 	def __init__(self,n_sources,mu_data,tau_data,idx_data,
 		indep_measures=False,
 		prior="Gaussian",
-		parameters={"location":None,"scale":None,"kappa":None,"omega":None,"age":None},
+		parameters={"location":None,"scale":None,"kappa":None,"omega":None,"gamma":None,"age":None},
 		hyper=None,
 		transformation=None,
 		parametrization="central",
@@ -1300,8 +1373,6 @@ class Model6D_age(Model):
 		#==============================================================================
 
 		#=================== Velocity field ==============================
-		lnv = pytensor.shared(np.zeros((3,3)))
-
 		#-------------------------- Age ----------------------------------------
 		if parameters["age"] is None:
 			if hyper["age"]["distribution"] == "GeneralizedGamma":
@@ -1353,22 +1424,8 @@ class Model6D_age(Model):
 				kappa = pm.Deterministic("kappa",kappa_mu + offset_kappa*kappa_sigma,dims="position")
 		#-------------------------------------------------------------------------
 		
-		if velocity_model == "linear":
-			print("Working with the linear velocity model")
-
-			#-------------------------- Omega ----------------------------------------
-			if parameters["omega"] is None:
-				omega = pm.Normal("omega",mu=0.0,sigma=hyper["omega"],shape=(2,3))
-			else:
-				omega = pm.Deterministic("omega",pytensor.shared(parameters["omega"]))
-			#-------------------------------------------------------------------------
-			
-			lnv = tt.set_subtensor(lnv[np.triu_indices(3,1)],omega[0])
-			lnv = tt.set_subtensor(lnv[np.tril_indices(3,-1)],omega[1])
-		else:
-			print("Working with the constant velocity model")
-
-		lnv = tt.set_subtensor(lnv[np.diag_indices(3)],kappa)
+		# 2 Jan 2027: rotation and shear; the previous code is at the end of this file
+		lnv = _velocity_gradient(kappa,parameters,hyper,velocity_model)
 		#=================================================================
 
 		#===================== True values =========================================================================	
@@ -1434,3 +1491,24 @@ class Model6D_age(Model):
 					var=tt.sqrt(tt.math.sum(tt.sqr(source[:,:3]),axis=1)),
 					dims="source_id")
 		#----------------------------------------------------------------------
+
+#============================ Previous code ========================================================
+# Velocity field of Model6D_linear and Model6D_age until version 2.3 (2 Jan 2027). Its "omega" are the
+# off-diagonal elements of T, now called T_off.
+# 		lnv = pytensor.shared(np.zeros((3,3)))
+# 		if velocity_model == "linear":
+# 			print("Working with the linear velocity model")
+#
+# 			#-------------------------- Omega ----------------------------------------
+# 			if parameters["omega"] is None:
+# 				omega = pm.Normal("omega",mu=0.0,sigma=hyper["omega"],shape=(2,3))
+# 			else:
+# 				omega = pm.Deterministic("omega",pytensor.shared(parameters["omega"]))
+# 			#-------------------------------------------------------------------------
+#
+# 			lnv = tt.set_subtensor(lnv[np.triu_indices(3,1)],omega[0])
+# 			lnv = tt.set_subtensor(lnv[np.tril_indices(3,-1)],omega[1])
+# 		else:
+# 			print("Working with the constant velocity model")
+#
+# 		lnv = tt.set_subtensor(lnv[np.diag_indices(3)],kappa)

@@ -1,6 +1,18 @@
 # Changes
 
-## Unreleased
+## 2.4.0
+
+- **Rotation and shear in the linear velocity field (6D).** The parameter `omega` is now the rotation vector, and the new parameter `gamma` the shear vector (3 components each, as in `Linear_velocity_field_statistics.csv`). Either can be left out (zero) or fixed. Until version 2.3, `omega` was the six off-diagonal elements of $T$; these are now `T_off`, kept to reproduce older runs.
+  - To reproduce a 2.3 run with `"omega": s`: use `"T_off": None` in the parameters and `"T_off": s` in the hyper-parameters (or `omega` and `gamma` with `"loc": 0.0` and `"scl"` $= s/\sqrt{2}$, the same prior), and set `"kappa": {"scl": 0.1}` if it was left to its default.
+  - A number, or six values, given to `omega` stops with an error, so that an old script does not run with another prior.
+- **New default priors:** `kappa` ~ Normal(0, 1) (it was 0.1; the age models do not change), and `omega` and `gamma` ~ Normal(`loc`, 0.7071) km s⁻¹ pc⁻¹, with `loc` from the Oort constants (see {doc}`models`).
+- `"parametrization": "non-central"` in the hyper-parameters of `omega` or `gamma`: hierarchical prior with an inferred scale (`omega_sigma`, `gamma_sigma`).
+- The linear models store the tensor `T` in the chains, in `Cluster_statistics.csv` and in `Prior_check.pdf`.
+- Chains of version 2.3 with a linear velocity field can still be analysed: `setup` with `T_off`, then `load_trace`. `run` stops with an explanation if it finds them, instead of taking them for incomplete files.
+- `Initialization.npz` stores the names of the variables. An initialisation with other variables, or a 2.3 one of a linear velocity field, is made again.
+- The slope of the EFF and King priors of version 1 is called `gamma_EFF` (it was `gamma`).
+
+## After 2.3.0 (included in 2.4.0)
 
 - The initialisation is stored in `Initialization.npz` (a few MB) instead of `Initialization.pkl`, which reached several GB because PyMC kept the full history of the tracker in it. It keeps the loss history and a float32 history of the mean and standard deviation (about 2000 iterations of each fit), and is independent of the PyMC version. Existing `Initialization.pkl` files are converted on first use and removed.
 - `init_refine` now defaults to `False`: an existing initialisation is used as it is, and refined only with `init_refine=True`. It used to fail when no initialisation existed.

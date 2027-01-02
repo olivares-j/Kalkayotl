@@ -8,8 +8,8 @@ the dimension and the parameters:
 
 * :class:`Model1D`: distances (1D);
 * :class:`Model3D6D`: positions (3D), or positions and velocities with a joint distribution (6D);
-* :class:`Model6D_linear`: 6D with a constant (``kappa``) or linear (``kappa`` and ``omega``)
-  velocity field;
+* :class:`Model6D_linear`: 6D with a constant (``kappa``) or linear (``kappa`` with ``omega``,
+  ``gamma`` or ``T_off``) velocity field;
 * :class:`Model6D_age`: 6D with a velocity field tied to a kinematic age (``age``).
 
 In all of them the sources are drawn from the population prior, transformed to the observables

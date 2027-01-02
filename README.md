@@ -6,6 +6,7 @@ Kalkayotl is a Bayesian inference code that samples the joint posterior distribu
 The **manual** is [`docs/Kalkayotl_manual.pdf`](docs/Kalkayotl_manual.pdf). It explains how to install and run the code, the input data and the Gaia data-release corrections, the models and their priors, the sampling, the outputs and the run configuration, and it includes a reference of the functions generated from their documentation strings (see [Manual](#manual) to rebuild it). The `Example/example.py` file and its comments show a complete run. The prior families and the assumptions behind them are described in the associated papers: [paper I](https://www.aanda.org/articles/aa/pdf/2020/12/aa37846-20.pdf) (1D) and [paper II](https://www.aanda.org/articles/aa/pdf/2025/01/aa48362-23.pdf) (3D and 6D).
 
 ## Updates
+- **2.4.0**: in the 6D linear velocity field, the priors are set on the rotation (`omega`) and the shear (`gamma`) vectors, optionally with an inferred (hierarchical) scale. The six off-diagonal elements of T, called `omega` until version 2.3, are now `T_off`. The default priors of `kappa`, `omega` and `gamma` are wider. See the *Changes* chapter of the manual before reusing a 2.3 script.
 - **2.3.0**: runs on PyMC ≥ 6.4 and ArviZ ≥ 1.3 (see [PyMC 6 and ArviZ 1](#pymc-6-and-arviz-1)), and every run records its configuration (see [Run configuration](#run-configuration)). A manual, with a reference generated from the documentation strings of the code, is in `docs`. The models are unchanged.
 - **2.2.0**: Gaia DR3 and DR4 corrections applied by `load_data` (see [Gaia data releases](#gaia-data-releases)), and statistics of the linear velocity field (expansion, rotation and shear; see [Outputs](#outputs)). Gaia DR4 does not publish a covariance model for the proper-motion systematics, so Kalkayotl uses the DR3 one scaled by the DR4/DR3 variance ratio (0.16 by default).
 - **2.0**: 3D and 6D modelling of stellar systems.
@@ -17,7 +18,8 @@ Kalkayotl is meant to run inside its own conda environment, which provides all i
 1. Get the code from https://github.com/olivares-j/Kalkayotl (fork, clone or download). Branches:
    - `v1.0`: the 1D version;
    - `v2.0`: version 2.2, for PyMC 5 and ArviZ 0.x;
-   - `v2.3`: version 2.3, for PyMC ≥ 6.4 and ArviZ ≥ 1.3.
+   - `v2.3`: version 2.3, for PyMC ≥ 6.4 and ArviZ ≥ 1.3;
+   - `v2.4`: version 2.4, as 2.3 with priors on the rotation and shear of the velocity field.
 
 2. Create a conda environment with the dependencies (Python 3.12 to 3.14; tested with 3.14):
 
@@ -99,7 +101,7 @@ kal.load_data(file_data, release="dr4", sky_error_factor=1.0e7)
 A default that depends on the distance to the system is planned.
 
 ### Outputs
-Besides the chains (`Chains.nc`), the prior (`Prior.nc`), the plots and the source and population statistics (`Sources_statistics.csv`, `Cluster_statistics.csv`), 6D models with a linear velocity field (parameters `kappa` and `omega`) write `Linear_velocity_field_statistics.csv`. From the posterior of the velocity gradient tensor T (v = v₀ + T r), it gives, in m s⁻¹ pc⁻¹:
+Besides the chains (`Chains.nc`), the prior (`Prior.nc`), the plots and the source and population statistics (`Sources_statistics.csv`, `Cluster_statistics.csv`), 6D models with a linear velocity field (parameters `kappa`, `omega` and `gamma`) write `Linear_velocity_field_statistics.csv`. From the posterior of the velocity gradient tensor T (v = v₀ + T r), it gives, in m s⁻¹ pc⁻¹:
 - κ = diag(T), the expansion (positive) or contraction rates along each axis;
 - ω = ½ ∇ × v, the rotation vector: ω_x = ½(T_zy − T_yz), ω_y = ½(T_xz − T_zx), ω_z = ½(T_yx − T_xy);
 - γ, the shear vector, made of the symmetric off-diagonal terms: γ_x = ½(T_zy + T_yz), γ_y = ½(T_xz + T_zx), γ_z = ½(T_yx + T_xy);

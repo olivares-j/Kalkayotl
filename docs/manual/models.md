@@ -80,21 +80,45 @@ kal.setup(prior=prior["type"],
 The velocity model is chosen by the parameters included in the `parameters` dictionary:
 
 `joint`
-: Neither `kappa` nor `omega` are included. Positions and velocities follow a joint distribution in phase space. Available for all prior families.
+: `kappa` is not included. Positions and velocities follow a joint distribution in phase space. Available for all prior families.
 
 `constant`
-: `kappa` is included, but not `omega`. The velocity field expands or contracts at constant rates along each axis.
+: Only `kappa` is included. The velocity field expands or contracts at constant rates along each axis.
 
 `linear`
-: `kappa` and `omega` are included. The velocity field is a linear function of the position, $\mathbf{v} = \mathbf{v}_0 + T\,\mathbf{r}$, with expansion/contraction ($\kappa$), rotation ($\omega$) and shear. Its statistics are written to `Linear_velocity_field_statistics.csv` (see {doc}`outputs`).
+: `kappa` is included with `omega` (rotation), `gamma` (shear) or both. A term that is not included is zero, e.g. `kappa` and `gamma` give a field without rotation. The velocity field is a linear function of the position, $\mathbf{v} = \mathbf{v}_0 + T\,\mathbf{r}$, with expansion/contraction ($\kappa$), rotation ($\omega$) and shear ($\gamma$). Its statistics are written to `Linear_velocity_field_statistics.csv` (see {doc}`outputs`).
 
 The `constant` and `linear` models are available for the `"Gaussian"` and `"StudentT"` priors. Their hyper-parameters:
 
 `kappa`
-: Hyper-parameter `{"loc": ..., "scl": ..., "distribution": ..., "parametrization": ...}`. Default: Normal(0, 0.1) km s⁻¹ pc⁻¹ (0.001 when the age is inferred). In the age model, `"distribution": "StudentT"` gives heavier tails, so that one axis can depart from the expansion rate implied by the age; its degrees of freedom have a Gamma(2, `beta`) prior (`beta` = 1 by default) truncated at ν ≥ `nu_min` (default 0.1).
+: Hyper-parameter `{"loc": ..., "scl": ..., "distribution": ..., "parametrization": ...}`. Default: Normal(0, 1) km s⁻¹ pc⁻¹. When the age is inferred, `scl` (default 0.001) is the scale of the Exponential prior of the dispersion of `kappa` around the rate implied by the age. In the age model, `"distribution": "StudentT"` gives heavier tails, so that one axis can depart from the expansion rate implied by the age; its degrees of freedom have a Gamma(2, `beta`) prior (`beta` = 1 by default) truncated at ν ≥ `nu_min` (default 0.1).
 
-`omega`
-: Hyper-parameter: a number, the standard deviation of a Normal prior centred on zero. Default: 0.1 km s⁻¹ pc⁻¹.
+`omega` and `gamma`
+: The rotation and shear vectors, with the components X, Y, Z defined in {doc}`outputs`. Hyper-parameter `{"loc": ..., "scl": ..., "parametrization": ...}`; `None`, or a missing key, takes the defaults:
+
+  | | `loc` (X, Y, Z) | `scl` | `parametrization` |
+  |---|---|---|---|
+  | `omega` | 0, 0, −0.0119 | 0.7071 | `"central"` |
+  | `gamma` | 0, 0, 0.0153 | 0.7071 | `"central"` |
+
+  in km s⁻¹ pc⁻¹. The locations are those of the local Galactic velocity field, $\omega_z = B$ and $\gamma_z = A$, with the Oort constants $A = 15.3$ and $B = -11.9$ km s⁻¹ kpc⁻¹ of Bovy (2017, MNRAS 468, L63). They assume the Galactic reference system; set `"loc": 0.0` for a prior centred on zero. With `scl` $= 1/\sqrt{2}$ the off-diagonal elements of $T$ have a standard deviation of 1, as those of `kappa`.
+
+`T_off` (legacy)
+: The six off-diagonal elements of $T$, `[[T_xy, T_xz, T_yz], [T_yx, T_zx, T_zy]]`, called `omega` until version 2.3. It replaces `omega` and `gamma`, and serves to reproduce older runs. Hyper-parameter: a number, the standard deviation of its Normal prior centred on zero. It has no default (it was 0.1).
+
+The parametrization of `omega` and `gamma` is chosen for each of them, e.g.
+
+```python
+"hyper_parameters": {"location": None, "scale": None, "eta": None,
+                     "kappa": None,
+                     "omega": {"parametrization": "non-central"},
+                     "gamma": None}
+```
+
+- `"central"`: each component has the prior Normal(`loc`, `scl`), with a fixed scale;
+- `"non-central"`: the scale is inferred, $\omega_i = \mathrm{loc}_i + \sigma_\omega z_i$, with $z_i \sim$ Normal(0, 1) and $\sigma_\omega \sim$ Exponential(`scl`), where `scl` is the mean of $\sigma_\omega$. The scale is the variable `omega_sigma` (or `gamma_sigma`). This prior pulls poorly constrained components towards `loc`.
+
+For `omega` and `gamma`, `"non-central"` therefore **changes the prior**. For `kappa` it does not: it only changes how the same prior is sampled. Neither is the `parametrization` argument of `setup`, which refers to the positions and velocities of the sources (next section).
 
 ## Kinematic age (6D)
 

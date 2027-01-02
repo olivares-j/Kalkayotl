@@ -174,7 +174,8 @@ def interval(n_iterations, rows=TRACKER_ROWS):
 
 #=========================== Saving and loading ==================================
 # def state(vi, method, configuration, tracker=None, fit_starts=None, iterations=None): # until 24 Dec 2026
-def state(vi, method, configuration, tracker=None, fit_starts=None, iterations=None, warm_start=None):
+# def state(vi, method, configuration, tracker=None, fit_starts=None, iterations=None, warm_start=None): # until 2 Jan 2027
+def state(vi, method, configuration, tracker=None, fit_starts=None, iterations=None, warm_start=None, variables=None):
 	"""Collects what an initialisation file holds.
 
 	Parameters
@@ -195,6 +196,10 @@ def state(vi, method, configuration, tracker=None, fit_starts=None, iterations=N
 	warm_start : dict, optional
 	    Record of the warm start of the first fit (see ``Inference.run``), kept so
 	    that it survives later refinements (24 Dec 2026).
+	variables : list of str, optional
+	    Names of the model variables of the approximation, in their order
+	    (see :func:`variable_names`). :func:`restore` compares them with those of
+	    the model (2 Jan 2027).
 
 	Returns
 	-------
@@ -215,7 +220,13 @@ def state(vi, method, configuration, tracker=None, fit_starts=None, iterations=N
 		data["tracker_iteration"], data["tracker_mean"], data["tracker_std"] = tracker
 	if warm_start is not None:
 		data["warm_start"] = np.array(json.dumps(warm_start, default=float))
+	if variables is not None:
+		data["variables"] = np.array(json.dumps(list(variables)))
 	return data
+
+def variable_names(model):
+	"""Names of the free variables of a model, in the order of its variational approximation."""
+	return [v.name for v in model.free_RVs]
 
 def save(path, data):
 	"""Writes an initialisation file atomically (see :func:`atomic_path`).
@@ -255,6 +266,7 @@ def load(path):
 	data["configuration"] = str(data["configuration"])
 	data["iterations"] = int(data["iterations"]) if "iterations" in data else len(data["hist"])
 	data["warm_start"] = json.loads(str(data["warm_start"])) if "warm_start" in data else None
+	data["variables"] = json.loads(str(data["variables"])) if "variables" in data else None
 	for key in ["param_names", "hist"]:
 		if key not in data:
 			raise KeyError("missing '{0}'".format(key))
@@ -278,8 +290,20 @@ def restore(data, model):
 	Raises
 	------
 	ValueError
-	    If the stored parameters do not match those of the model's approximation.
+	    If the stored variables or parameters do not match those of the model's
+	    approximation.
 	"""
+	#------- Variables (2 Jan 2027) ---------------------------------------------------
+	# The shapes alone are not enough: T_off (6 values, "omega" until version 2.3) and
+	# omega + gamma (3 + 3) give approximations of the same size.
+	names = variable_names(model)
+	stored = data.get("variables")
+	if stored is not None and stored != names:
+		raise ValueError("the stored approximation has other variables ({0})".format(
+			", ".join(sorted(set(stored) ^ set(names))) or "in another order"))
+	if stored is None and any(n.split("::")[-1] in ["omega", "gamma", "T_off", "offset_omega", "offset_gamma"] for n in names):
+		raise ValueError("the stored approximation is from Kalkayotl <= 2.3, whose linear velocity field had other variables")
+	#----------------------------------------------------------------------------------
 	vi = make(data["method"], model)
 	for p in vi.approx.params:
 		key = "param_" + p.name

@@ -71,6 +71,16 @@ from kalkayotl.Transformations import np_astrometry_and_rv_to_galactic_xyzuvw #6
 
 az.rcParams["plot.max_subplots"] = 200
 
+#----------- Default priors of the rotation and shear of the 6D velocity field (2 Jan 2027) -----------
+# In km s-1 pc-1. loc: local Galactic field, from the Oort constants A = 15.3 and B = -11.9 km s-1 kpc-1 of
+# Bovy (2017, MNRAS 468, L63). With X towards the Galactic centre and Y along the Galactic rotation,
+# T_xy = A - B and T_yx = A + B, so that gamma_z = A and omega_z = B. scl: 1/sqrt(2), which gives the
+# off-diagonal elements of T a standard deviation of 1, as that of kappa.
+VELOCITY_TERMS = {
+	"omega":{"loc":[0.0,0.0,-0.0119],"scl":0.7071},
+	"gamma":{"loc":[0.0,0.0, 0.0153],"scl":0.7071}}
+#-------------------------------------------------------------------------------------------------------
+
 @contextmanager
 def _tensor_names_as_given():
 	"""Lets ``pytensor.tensor.tensor`` take names such as "6D::loc" (23 Dec 2026).
@@ -637,16 +647,21 @@ class Inference:
 		    ``location``, ``scale`` and ``weights`` can also be given as the name of a
 		    statistics file from a previous run (see ``input_statistic`` of
 		    :class:`Inference`). In 6D, including ``kappa`` selects the constant
-		    velocity-field model, ``kappa`` and ``omega`` the linear one, and ``age``
+		    velocity-field model; adding ``omega`` (rotation) and/or ``gamma``
+		    (shear), or the legacy ``T_off``, selects the linear one, and ``age``
 		    adds the kinematic age. "FGMM" needs ``field_scale``, the fixed size of
 		    the field component.
 		hyper_parameters : dict
 		    Priors of the inferred parameters, with the same keys as ``parameters``
 		    plus ``eta`` (LKJ concentration of the correlations). None uses the
 		    default prior of that parameter; a dictionary such as
-		    ``{"loc": [...], "scl": [...]}`` sets it.
+		    ``{"loc": [...], "scl": [...]}`` sets it. ``omega`` and ``gamma`` also
+		    take ``"parametrization": "central"`` (default; fixed scale ``scl``) or
+		    ``"non-central"`` (hierarchical: the scale is inferred, with an
+		    Exponential prior of scale ``scl``), independently of the
+		    ``parametrization`` argument.
 		parametrization : {"central", "non-central"}
-		    Parametrization of the model. "central" works better for constraining data
+		    Parametrization of the source positions and velocities. "central" works better for constraining data
 		    sets (populous and nearby systems); mixture models accept only "central".
 
 		Notes
@@ -716,7 +731,7 @@ class Inference:
 
 		msg_location = "The location hyper_parameter must be specified."
 		msg_scale  = "The scale hyper_parameter must be specified."
-		msg_gamma = "The gamma hyper_parameter must be specified."
+		msg_gamma = "The gamma_EFF hyper_parameter must be specified."   # "gamma" until version 2.3
 		msg_weights = "The weights hyper_parameter must be specified as a dictionary!"
 		msg_nu    = "The nu hyper_parameter must be specified."
 		msg_central = "Error: Only the central parametrization is valid for the GMM prior."
@@ -1131,12 +1146,20 @@ class Inference:
 			assert len(self.parameters["field_scale"]) == self.D, "Error: the length of field_scale must match model dimension"
 			print("The field_scale has been fixed to: ",self.parameters["field_scale"])
 
+		# 2 Jan 2027: the slope of the EFF and King priors is "gamma_EFF" ("gamma" is the shear of the
+		# velocity field)
 		if self.prior in ["King","EFF"]:
 			if self.prior == "KING" and self.parameters["rt"] is None:
-				assert self.hyper["gamma"] is not None, msg_gamma
-			if self.prior == "EFF" and self.parameters["gamma"] is None:
-				assert self.hyper["gamma"] is not None, msg_gamma
+				assert self.hyper.get("gamma_EFF") is not None, msg_gamma
+			if self.prior == "EFF" and self.parameters.get("gamma_EFF") is None:
+				assert self.hyper.get("gamma_EFF") is not None, msg_gamma
 			
+		velocity_terms = [k for k in ["omega","gamma","T_off"] if k in self.parameters]
+		if len(velocity_terms) > 0 and "kappa" not in self.parameters:
+			sys.exit("Error: {0} needs the parameter kappa (6D models with a velocity field).".format(
+				" and ".join(velocity_terms)) + (" The slope of the EFF and King priors is now called gamma_EFF." 
+				if self.prior in ["EFF","King"] else ""))
+
 		if "kappa" in self.parameters.keys():
 			self.velocity_model = "constant"
 			if self.parameters["kappa"] is None :
@@ -1145,7 +1168,8 @@ class Inference:
 				assert isinstance(self.hyper["kappa"],dict),"Error: The kappa hyper_parameter must be a dictionary!"
 
 				#------------------- Default Hyper-parameters ---------------------------------------------------------
-				kappa_scl = 0.001 if "age" in self.parameters.keys() else 0.1
+				# kappa_scl = 0.001 if "age" in self.parameters.keys() else 0.1   # Previous version (until 2.3)
+				kappa_scl = 0.001 if "age" in self.parameters.keys() else 1.0
 				self.hyper["kappa"]["loc"]  = self.hyper["kappa"]["loc"]  if "loc"  in self.hyper["kappa"] else 0.0
 				self.hyper["kappa"]["scl"]  = self.hyper["kappa"]["scl"]  if "scl"  in self.hyper["kappa"] else kappa_scl
 				self.hyper["kappa"]["beta"] = self.hyper["kappa"]["beta"] if "beta" in self.hyper["kappa"] else 1.
@@ -1210,16 +1234,26 @@ class Inference:
 			else:
 				sys.exit("Error: The kappa parameter must be None or ndarray.shape == (3)")
 
-			if "omega" in self.parameters.keys():
+			# 2 Jan 2027 (version 2.4): omega is the rotation and gamma the shear. Previous version:
+			# if "omega" in self.parameters.keys():
+			# 	self.velocity_model = "linear"
+			# 	if self.parameters["omega"] is None :
+			# 		print("The omega prior has been set to:")
+			# 		if self.hyper["omega"] is None:
+			# 			self.hyper["omega"] = 0.1
+			# 		print("omega~Normal(loc=0.000,scl={0:2.3f}) [km.s-1.pc-1]".format(self.hyper["omega"]))
+			# 	else:
+			# 		print("The omega parameter has been fixed to:")
+			# 		print(self.parameters["omega"])
+			if len(velocity_terms) > 0:
 				self.velocity_model = "linear"
-				if self.parameters["omega"] is None :
-					print("The omega prior has been set to:")
-					if self.hyper["omega"] is None:
-						self.hyper["omega"] = 0.1
-					print("omega~Normal(loc=0.000,scl={0:2.3f}) [km.s-1.pc-1]".format(self.hyper["omega"]))
-				else:
-					print("The omega parameter has been fixed to:")
-					print(self.parameters["omega"])
+				if "T_off" in velocity_terms:
+					assert len(velocity_terms) == 1,\
+						"Error: give omega (rotation) and/or gamma (shear), or T_off, but not both."
+					self._setup_T_off()
+				for name in velocity_terms:
+					if name != "T_off":
+						self._setup_velocity_term(name)
 
 			if "age" in self.parameters.keys():
 				if self.parameters["age"] is None:
@@ -1343,6 +1377,78 @@ class Inference:
 			sys.exit("Non valid dimension or velocity model!")
 
 		print((30+13)*"+")
+
+	def _setup_velocity_term(self,name):
+		"""Checks the rotation (omega) or the shear (gamma) and fills in the defaults of its prior.
+		"""
+		what = {"omega":"rotation","gamma":"shear"}[name]
+		msg_old = ("Since version 2.4, omega is the rotation vector and gamma the shear vector (3 values each). "+
+			"The six off-diagonal elements of T, called omega until version 2.3, are now T_off.")
+
+		#--------------- Fixed ------------------------------------------------------------
+		if self.parameters[name] is not None:
+			value = np.asarray(self.parameters[name],dtype=float)
+			assert value.shape == (3,), "Error: {0} ({1}) must be None or have 3 values. {2}".format(name,what,msg_old)
+			self.parameters[name] = value
+			print("The {0} parameter ({1}) has been fixed to:".format(name,what))
+			print(value)
+			return
+
+		#--------------- Default hyper-parameters -----------------------------------------
+		hyper = self.hyper.get(name)
+		hyper = {} if hyper is None else hyper
+		assert isinstance(hyper,dict), ("Error: the {0} hyper_parameter must be None or a dictionary with "+
+			"loc, scl and parametrization. {1}").format(name,msg_old)
+		unknown = [k for k in hyper if k not in ["loc","scl","parametrization"]]
+		assert len(unknown) == 0, "Error: unknown keys in the {0} hyper_parameter: {1}".format(name,", ".join(unknown))
+
+		parametrization = hyper.get("parametrization","central")
+		assert parametrization in ["central","non-central"], \
+			"Error: The {0} parametrization must be central or non-central!".format(name)
+
+		loc = VELOCITY_TERMS[name]["loc"] if hyper.get("loc") is None else hyper["loc"]
+		loc = np.asarray(loc,dtype=float)
+		assert loc.shape in [(),(3,)], "Error: The loc of the {0} hyper_parameter must have 1 or 3 values!".format(name)
+		loc = loc*np.ones(3)
+
+		scl = VELOCITY_TERMS[name]["scl"] if hyper.get("scl") is None else hyper["scl"]
+		scl = np.asarray(scl,dtype=float)
+		assert scl.shape == () or (scl.shape == (3,) and parametrization == "central"), \
+			"Error: The scl of the {0} hyper_parameter must be a number (or 3, only if central)!".format(name)
+		assert np.all(scl > 0.0), "Error: The scl of the {0} hyper_parameter must be positive!".format(name)
+		scl = scl*np.ones(3) if parametrization == "central" else float(scl)
+
+		self.hyper[name] = {"loc":loc,"scl":scl,"parametrization":parametrization}
+
+		#--------------- Print ------------------------------------------------------------
+		print("The {0} prior ({1}) has been set to:".format(name,what))
+		if parametrization == "central":
+			for c,l,d in zip("XYZ",loc,scl):
+				print("{0} [{1}] ~ Normal(loc={2:1.4f},scl={3:1.4f}) [km.s-1.pc-1]".format(name,c,l,d))
+		else:
+			print("{0}_sigma ~ Exponential(scale={1:1.4f}) [km.s-1.pc-1]".format(name,scl))
+			print("offset_{0} ~ Normal(loc=0.0,scl=1.0)".format(name))
+			for c,l in zip("XYZ",loc):
+				print("{0} [{1}] = {2:1.4f} + offset_{0} [{1}] * {0}_sigma [km.s-1.pc-1]".format(name,c,l))
+
+	def _setup_T_off(self):
+		"""Checks T_off, the six off-diagonal elements of T (called omega until version 2.3).
+		"""
+		if self.parameters["T_off"] is not None:
+			value = np.asarray(self.parameters["T_off"],dtype=float)
+			assert value.shape == (2,3), "Error: T_off must be None or have shape (2,3): "+\
+				"[[T_xy,T_xz,T_yz],[T_yx,T_zx,T_zy]]"
+			self.parameters["T_off"] = value
+			print("The T_off parameter has been fixed to:")
+			print(value)
+			return
+
+		scl = self.hyper.get("T_off")
+		assert isinstance(scl,(int,float)) and scl > 0.0, "Error: the T_off hyper_parameter must be a positive number, "+\
+			"the standard deviation of its Normal prior (it has no default; until version 2.3 it was 0.1)."
+		self.hyper["T_off"] = float(scl)
+		print("The T_off prior has been set to:")
+		print("T_off ~ Normal(loc=0.000,scl={0:2.3f}) [km.s-1.pc-1]".format(self.hyper["T_off"]))
 
 	def plot_pgm(self,file=None):
 
@@ -1493,7 +1599,16 @@ class Inference:
 		model_variables = [v.name for v in self.Model.free_RVs + self.Model.deterministics]
 		for file,group in [(self.file_chains,"posterior"),(self.file_prior,"prior")]:
 			if os.path.exists(file):
-				problem = Configuration.unreadable_netcdf(file,required={group:model_variables})
+				required = model_variables
+				if self._is_old_linear(file,group):
+					# 2 Jan 2027: a complete file of version <= 2.3 must not be taken for an incomplete one
+					if on_mismatch == "error" or "T_off" not in self.parameters:
+						raise RuntimeError(("Error: {0} was made by Kalkayotl <= 2.3, whose omega are the off-diagonal "+
+							"elements of T (now T_off). Use a new dir_out for a new run. To analyse it, call setup() with "+
+							"T_off and then load_trace(), or run(on_mismatch='warn').").format(os.path.basename(file)))
+					required = [n for n in model_variables if n not in ["6D::T","6D::T_off"]]
+				# problem = Configuration.unreadable_netcdf(file,required={group:model_variables})   # until 2.3
+				problem = Configuration.unreadable_netcdf(file,required={group:required})
 				if problem is not None:
 					Initialization.set_aside(file,problem)
 		if os.path.exists(self.file_chains):
@@ -1649,7 +1764,7 @@ class Inference:
 				Initialization.save(self.file_start,Initialization.state(vi,
 					init_data["method"] if init_data is not None else init_method,
 					config_text,Initialization.join_trackers(tracker_old,tracker_new),fit_starts,iterations,
-					warm_start=warm))
+					warm_start=warm,variables=Initialization.variable_names(self.Model)))
 			approx = vi.approx
 			approx.hist = vi.hist
 			tracker_all = Initialization.join_trackers(tracker_old,tracker_new)
@@ -2048,6 +2163,17 @@ class Inference:
 		trace = xarray.DataTree.from_dict({"posterior":xarray.concat(parts,dim="chain")})
 		return trace,record
 
+	@staticmethod
+	def _is_old_linear(file,group):
+		"""True if the file has a linear velocity field of Kalkayotl <= 2.3 (6D::omega of shape (2,3), no 6D::T).
+		"""
+		try:
+			with xarray.open_datatree(file) as dt:
+				data = dt[group].data_vars
+				return "6D::omega" in data and "6D::T" not in data and data["6D::omega"].ndim == 4
+		except Exception:
+			return False    # unreadable files are dealt with by Configuration.unreadable_netcdf
+
 	def _sample_prior_predictive(self,draws,random_seed=None,n_chunks=10,max_tries=5):
 		"""Draws the prior predictive samples, redrawing those that fail.
 
@@ -2224,6 +2350,7 @@ class Inference:
 											or ("rt" in x)
 											or ("kappa" in x)
 											or ("omega" in x)
+											or (x.split("::")[-1] in ["T","T_off"])
 											or ("nu" in x)
 											or ("age" in x)
 											),
@@ -2263,6 +2390,8 @@ class Inference:
 					trace_variables.remove(var)
 				if "lnv" in var and "std" not in var:
 					trace_variables.remove(var)
+				if var.split("::")[-1] == "T":   # its elements are combinations of kappa, omega and gamma
+					trace_variables.remove(var)
 
 		for var in tmp_sts:
 			if self.D in [3,6]:
@@ -2272,6 +2401,8 @@ class Inference:
 					or "nu" in var
 					or "corr" in var 
 					or "omega" in var
+					or "gamma" in var
+					or var.split("::")[-1] in ["T","T_off"]
 					or "kappa" in var
 					or "tau" in var
 					or "age" in var
@@ -2342,7 +2473,11 @@ class Inference:
 	def _trace_units(self,var_name,label):
 		"""Units of a trace panel, from its variable name and coordinate label.
 		"""
-		if var_name.split("::")[-1] in ["kappa","omega","T"]:
+		if var_name.split("::")[-1].startswith("offset_"):
+			return None
+		# if var_name.split("::")[-1] in ["kappa","omega","T"]:   # Previous version (until 2.3)
+		if var_name.split("::")[-1] in ["kappa","kappa_mu","kappa_sigma","omega","omega_sigma",
+			"gamma","gamma_sigma","T","T_off"]:
 			return "$km\\,s^{-1}\\, pc^{-1}$"
 		if self.sampling_space != "physical":
 			return "mas"
@@ -2886,6 +3021,44 @@ class Inference:
 		self.df_groups = pn.DataFrame(data=data,index=self.ID)
 		self.df_groups.index.set_names(self.id_name,inplace=True)
 
+	@staticmethod
+	def _velocity_gradient(data,chains=None):
+		"""Samples of the velocity gradient tensor T, in m s-1 pc-1.
+
+		Parameters
+		----------
+		data : mapping
+		    Data variables of the posterior or prior. T is taken from ``6D::T``. In
+		    the constant model (only ``6D::kappa``) it is diagonal. In chains of
+		    Kalkayotl <= 2.3 the off-diagonal elements are ``6D::omega``, of shape (2, 3).
+		chains : list of int, optional
+		    Chains to use. Default: all.
+
+		Returns
+		-------
+		ndarray, shape (n_samples, 3, 3)
+		"""
+		def values(name):
+			x = np.array(data[name].values)
+			x = x if chains is None else x[chains]
+			return 1000.*x.reshape((-1,)+x.shape[2:])
+
+		if "6D::T" in data:
+			return values("6D::T")
+
+		kappa = values("6D::kappa")
+		T = np.zeros((kappa.shape[0],3,3))
+		for i in range(3):
+			T[:,i,i] = kappa[:,i]
+
+		if "6D::omega" in data:
+			off = values("6D::omega")
+			assert off.shape[1:] == (2,3), "Error: the chains have omega but not the tensor T"
+			iu,il = np.triu_indices(3,1),np.tril_indices(3,-1)
+			T[:,iu[0],iu[1]] = off[:,0]
+			T[:,il[0],il[1]] = off[:,1]
+		return T
+
 	def _kinematic_indices(self,group="posterior",chains=None,n_samples=None):
 		'''
 		Compute the kinematic indicators of expansion and rotation
@@ -2938,46 +3111,13 @@ class Inference:
 			else:
 				sys.exit("Group not recognized")
 
-			#------------ Extract values -------------
-			kappa = np.array(data["6D::kappa"].values)
-
-			if self.velocity_model == "linear":
-				omega = np.array(data["6D::omega"].values)
-			#-----------------------------------------
-
-			#----------------- Merge --------------------
-			nc,ns,nd = kappa.shape
-			if self.velocity_model == "linear":
-				nc,ns,nv,nd = omega.shape
-
-			if chains is not None:
-				nc = len(chains)
-				kappa = kappa[chains]
-				if self.velocity_model == "linear":
-					omega = omega[chains]
-			
-			kappa = kappa.reshape((nc*ns,nd))
-			if self.velocity_model == "linear":
-				omega = omega.reshape((nc*ns,nv,nd))	
-			#--------------------------------------------
-
-			#----------- Tensor----------------
-			T = np.zeros((kappa.shape[0],3,3))
-			T[:,0,0] = kappa[:,0]*1000.
-			T[:,1,1] = kappa[:,1]*1000.
-			T[:,2,2] = kappa[:,2]*1000.
-			
-			if self.velocity_model == "linear":
-				T[:,0,1] = omega[:,0,0]*1000.
-				T[:,0,2] = omega[:,0,1]*1000.
-				T[:,1,2] = omega[:,0,2]*1000.
-				T[:,1,0] = omega[:,1,0]*1000.
-				T[:,2,0] = omega[:,1,1]*1000.
-				T[:,2,1] = omega[:,1,2]*1000.
-			#----------------------------------
+			#----------- Tensor [m.s-1.pc-1] ----------------
+			# 2 Jan 2027: read by _velocity_gradient (before, it was built here from kappa and omega)
+			T = self._velocity_gradient(data,chains=chains)
+			#------------------------------------------------
 
 			#--------- Indicators ------------
-			exp = kappa.mean(axis=1)*1000.
+			exp = np.trace(T,axis1=1,axis2=2)/3.
 			if self.velocity_model == "linear":
 				omega = np.column_stack([
 						0.5*(T[:,2,1]-T[:,1,2]),

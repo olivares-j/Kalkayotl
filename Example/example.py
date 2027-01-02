@@ -153,9 +153,13 @@ parametrization = "central"
 # "constant": models the velocity as expanding or contracting field
 # "linear": models the velocity field as a linear function of position.
 # These options are chosen by specifying the parameters within the list of "parameters".
-# For example, to use the joint model then "kappa" and "omega" must NOT be in the dictionary 
-# of parameters. If only the constant model of velocity is wanted, then "kappa" must be included
-# but NOT "omega". If the linear field is wanted, then "kappa" and "omega" must be included
+# For example, to use the joint model then "kappa", "omega" and "gamma" must NOT be in the dictionary 
+# of parameters. If only the constant model of velocity is wanted, then only "kappa" must be included.
+# If the linear field is wanted, then "kappa" (expansion), "omega" (rotation) and "gamma" (shear) must be
+# included. Without "omega" (or "gamma") the field has no rotation (or shear).
+# In "hyper_parameters", None takes the default priors. For omega and gamma you can also pass, for example,
+# {"loc":[0.0,0.0,0.0],"scl":0.7071} or {"parametrization":"non-central"}; the latter infers the scale.
+# Until version 2.3 "omega" was the six off-diagonal elements of the tensor T; they are now "T_off".
 # Note: use None in each parameter to infer its value. To keep it fixed, pass the desired value.
 #----------------------------------------------------------------------------------------------
 
@@ -198,13 +202,14 @@ priors = {
 							},
 		},
 "Gaussian_linear":{"type":"Gaussian",
-		"parameters":{"location":None,"scale":None,"kappa":None,"omega":None},
+		"parameters":{"location":None,"scale":None,"kappa":None,"omega":None,"gamma":None},
 		"hyper_parameters":{
 							"location":None,
 							"scale":None,
 							"eta":None,
 							"kappa":None,
-							"omega":None
+							"omega":None,
+							"gamma":None
 							},
 		},
 "StudentT":{"type":"StudentT",
@@ -218,24 +223,26 @@ priors = {
 							},
 		},
 "Gaussian_age_iso":{"type":"Gaussian",
-		"parameters":{"location":None,"scale":None,"kappa":None,"omega":None,"age":None},
+		"parameters":{"location":None,"scale":None,"kappa":None,"omega":None,"gamma":None,"age":None},
 		"hyper_parameters":{
 							"location":{"loc":None,"scl":[20.,20.,20.,5.,5.,5.]},
 							"scale":None,
 							"eta":None,
 							"kappa":None,
 							"omega":None,
+							"gamma":None,
 							"age":{"loc":0.0,"scl":1.0}, # Set here the age prior
 							},
 		"parametrization":"central"},
 "Gaussian_age_noiso":{"type":"Gaussian",
-		"parameters":{"location":None,"scale":None,"kappa":None,"omega":None,"age":None},
+		"parameters":{"location":None,"scale":None,"kappa":None,"omega":None,"gamma":None,"age":None},
 		"hyper_parameters":{
 							"location":{"loc":None,"scl":[20.,20.,20.,5.,5.,5.]},
 							"scale":None,
 							"eta":None,
 							"kappa":{"distribution":"StudentT","scl":0.5},
 							"omega":None,
+							"gamma":None,
 							"age":{"loc":20.0,"scl":10.0}, # Set here the age prior
 							},
 		"parametrization":"central"},

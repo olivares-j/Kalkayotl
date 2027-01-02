@@ -53,6 +53,8 @@ The statistics files have one row per parameter and the columns
 
   and its norm $|\boldsymbol{\gamma}|$.
 
+The full tensor is also in `Cluster_statistics.csv` (rows `6D::T[X, X]`, `6D::T[X, Y]`, ..., in km s⁻¹ pc⁻¹), and its prior and posterior are compared in `Prior_check.pdf`.
+
 The decomposition is done by {py:meth}`~kalkayotl.inference.Inference.linear_velocity_field`.
 
 ## Mixture models
